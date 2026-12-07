@@ -1,0 +1,347 @@
+use hsrcpay::Currency;
+use hsrcpay::checkout_sessions::{
+    AmountMode, BillingInterval, CheckoutLineItemInput, CheckoutPayer, CheckoutSessionStatus, CollectAddress,
+    CreateCheckoutSession, CustomFieldType, LineItemSourceType, ListCheckoutSessions, PrepareCheckoutSession,
+    SearchCheckoutSessions, UpdateCheckoutAmount, UpdateCheckoutSession,
+};
+use hsrcpay::payments::PaymentStatus;
+use hsrcpay::prices::PriceType;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer};
+
+use crate::common::{body, client, created, ok, only_request, page, public_client, query};
+
+fn line_item() -> Value {
+    json!({
+        "object": "checkout_session_line_item",
+        "id": "csli_test_1",
+        "checkout_session_id": "cs_test_1",
+        "source_type": "PRODUCT_PRICE",
+        "product_id": "prod_test_1",
+        "price_id": "price_test_1",
+        "name": "Pro plan",
+        "description": null,
+        "unit_amount": 29900,
+        "currency": "TRY",
+        "quantity": 2,
+        "subtotal": 59800,
+        "display_order": 0,
+        "created_at": "2026-06-13T09:09:18.120Z",
+        "catalog": null,
+    })
+}
+
+fn payer_fields() -> Value {
+    json!({
+        "custom_fields_values": null,
+        "payer_name": null,
+        "payer_email": null,
+        "payer_phone": null,
+        "payer_ip_address": null,
+        "payer_user_agent": null,
+        "payer_locale": null,
+        "billing_address": null,
+        "shipping_address": null,
+    })
+}
+
+/// A session as the secret-key routes return it.
+pub fn checkout_session() -> Value {
+    let mut session = json!({
+        "object": "checkout_session",
+        "id": "cs_test_1",
+        "account_id": "ac_test_1",
+        "payment_link_id": null,
+        "business_logo_url": null,
+        "business_name": "Acme",
+        "status": "PENDING",
+        "currency": "TRY",
+        "token": "cst_test_abc",
+        "amount_mode": "LINE_ITEMS",
+        "fixed_amount": null,
+        "customer_input_min": null,
+        "customer_input_max": null,
+        "customer_input_preset": null,
+        "customer_entered_amount": null,
+        "final_amount": 59800,
+        "collect_address": "NONE",
+        "collect_name": false,
+        "collect_phone": false,
+        "after_completion_type": "HOSTED_PAGE",
+        "after_completion_url": null,
+        "after_completion_message": null,
+        "customer_id": null,
+        "payment_id": null,
+        "expires_at": "2026-06-13T09:19:18.120Z",
+        "completed_at": null,
+        "cancelled_at": null,
+        "created_at": "2026-06-13T09:09:18.120Z",
+        "updated_at": "2026-06-13T09:09:18.120Z",
+        "metadata": { "order_id": "ORD-42" },
+        "sandbox_mode": true,
+    });
+    for (key, value) in payer_fields().as_object().unwrap() {
+        session[key] = value.clone();
+    }
+    session["custom_fields_schema"] = json!([
+        { "key": "company", "label": "Company", "type": "TEXT", "required": false, "placeholder": null, "display_order": 0 }
+    ]);
+    session["line_items"] = json!([line_item()]);
+    session
+}
+
+/// A session as the hosted checkout (token) routes return it.
+fn hosted_session() -> Value {
+    let mut session = checkout_session();
+    session["line_items"][0]["catalog"] = json!({
+        "product": {
+            "id": "prod_test_1", "name": "Pro plan", "description": null,
+            "images": [], "marketing_features": ["Unlimited seats"], "unit_label": "seat", "url": null,
+        },
+        "price": {
+            "id": "price_test_1", "type": "recurring", "interval": "MONTH", "interval_count": 1,
+            "usage_type": "licensed", "trial_period_days": null,
+        },
+    });
+    session["payment_method_types"] = json!(["card", "wallet"]);
+    session["payment_methods"] = json!([{
+        "method_key": "card:visa",
+        "kind": "card",
+        "label": "Visa",
+        "customer_actions": ["three_ds"],
+        "customer_countries": null,
+    }]);
+    session["payment"] = json!({ "id": "pmt_test_1", "status": "REQUIRES_ACTION", "next_action": { "type": "redirect", "url": "https://pay.example/r/1" } });
+    session
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
+}
+
+#[tokio::test]
+async fn create_sends_the_body_and_the_account_in_the_query() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/checkout-sessions"))
+        .respond_with(created(checkout_session()))
+        .mount(&server)
+        .await;
+
+    let params = CreateCheckoutSession::new(Currency::Try)
+        .account_id("ac_test_1")
+        .line_items([CheckoutLineItemInput::new("price_test_1").quantity(2u32)])
+        .success_url("https://example.com/thanks")
+        .expires_at("2026-06-13T09:39:18.120Z");
+    let session = client(&server).checkout_sessions().create(params).await.unwrap();
+    assert_eq!(session.token, "cst_test_abc");
+    assert_eq!(session.amount_mode, AmountMode::LineItems);
+    assert_eq!(session.final_amount, Some(59800));
+    let item = &session.line_items.as_ref().unwrap()[0];
+    assert_eq!(item.source_type, LineItemSourceType::ProductPrice);
+    assert_eq!(item.subtotal, 59800);
+    assert_eq!(item.catalog, None);
+    assert_eq!(session.custom_fields_schema.unwrap()[0].r#type, CustomFieldType::Text);
+
+    let request = only_request(&server).await;
+    assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1")]));
+    assert_eq!(
+        body(&request),
+        json!({
+            "currency": "TRY",
+            "line_items": [{ "price_id": "price_test_1", "quantity": 2 }],
+            "success_url": "https://example.com/thanks",
+            "expires_at": "2026-06-13T09:39:18.120Z",
+        })
+    );
+}
+
+#[tokio::test]
+async fn retrieve_reads_one_session() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/checkout-sessions/cs_test_1"))
+        .respond_with(ok(checkout_session()))
+        .mount(&server)
+        .await;
+
+    let session = client(&server).checkout_sessions().retrieve("cs_test_1").await.unwrap();
+    assert_eq!(session.status, CheckoutSessionStatus::Pending);
+    assert_eq!(session.collect_address, CollectAddress::None);
+    assert_eq!(session.metadata["order_id"], "ORD-42");
+    assert_eq!(session.payment, None);
+    assert_eq!(session.sandbox_mode, Some(true));
+}
+
+#[tokio::test]
+async fn list_sends_the_page() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/checkout-sessions"))
+        .respond_with(page(vec![checkout_session()]))
+        .mount(&server)
+        .await;
+
+    let sessions =
+        client(&server).checkout_sessions().list(ListCheckoutSessions::new().page(3u32).limit(20u32)).await.unwrap();
+    assert_eq!(sessions.data[0].id, "cs_test_1");
+    let request = only_request(&server).await;
+    assert_eq!(query(&request), pairs(&[("limit", "20"), ("page", "3")]));
+}
+
+#[tokio::test]
+async fn update_sends_status_and_metadata() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/v1/checkout-sessions/cs_test_1"))
+        .respond_with(ok(checkout_session()))
+        .mount(&server)
+        .await;
+
+    let mut metadata = hsrcpay::Metadata::new();
+    metadata.insert("order_id".into(), json!("ORD-43"));
+    let params = UpdateCheckoutSession::new().status(CheckoutSessionStatus::Cancelled).metadata(metadata);
+    client(&server).checkout_sessions().update("cs_test_1", params).await.unwrap();
+    let request = only_request(&server).await;
+    assert_eq!(body(&request), json!({ "status": "CANCELLED", "metadata": { "order_id": "ORD-43" } }));
+}
+
+#[tokio::test]
+async fn expire_posts_without_a_body() {
+    let server = MockServer::start().await;
+    let mut expired = checkout_session();
+    expired["status"] = json!("EXPIRED");
+    Mock::given(method("POST"))
+        .and(path("/v1/checkout-sessions/cs_test_1/expire"))
+        .respond_with(ok(expired))
+        .mount(&server)
+        .await;
+
+    let session = client(&server).checkout_sessions().expire("cs_test_1").await.unwrap();
+    assert_eq!(session.status, CheckoutSessionStatus::Expired);
+    let request = only_request(&server).await;
+    assert!(request.body.is_empty());
+}
+
+#[tokio::test]
+async fn search_sends_q_and_account_and_reads_a_list() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/checkout-sessions/search"))
+        .respond_with(ok(json!([checkout_session()])))
+        .mount(&server)
+        .await;
+
+    let sessions =
+        client(&server).checkout_sessions().search(SearchCheckoutSessions::new("ORD-42", "ac_test_1")).await.unwrap();
+    assert_eq!(sessions.len(), 1);
+    let request = only_request(&server).await;
+    assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1"), ("q", "ORD-42")]));
+}
+
+#[tokio::test]
+async fn public_retrieve_by_token_reads_the_hosted_view() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/checkout-sessions/token/cst_test_abc"))
+        .respond_with(ok(hosted_session()))
+        .mount(&server)
+        .await;
+
+    let session = public_client(&server).checkout_sessions().retrieve_by_token("cst_test_abc").await.unwrap();
+    let catalog = session.line_items.as_ref().unwrap()[0].catalog.clone().unwrap();
+    assert_eq!(catalog.product.unwrap().marketing_features, ["Unlimited seats"]);
+    let price = catalog.price.unwrap();
+    assert_eq!(price.r#type, PriceType::Recurring);
+    assert_eq!(price.interval, Some(BillingInterval::Month));
+    assert_eq!(session.payment_method_types, Some(vec!["card".to_owned(), "wallet".to_owned()]));
+    let payment = session.payment.unwrap();
+    assert_eq!(payment.id, "pmt_test_1");
+    assert_eq!(payment.status, PaymentStatus::RequiresAction);
+
+    let request = only_request(&server).await;
+    assert_eq!(request.headers.get("authorization").unwrap(), "Bearer pk_test_mock");
+}
+
+#[tokio::test]
+async fn public_update_amount_sends_the_amount() {
+    let server = MockServer::start().await;
+    let mut session = hosted_session();
+    session["amount_mode"] = json!("CUSTOMER_INPUT");
+    session["customer_input_min"] = json!(1000);
+    session["customer_entered_amount"] = json!(5000);
+    session["final_amount"] = json!(5000);
+    Mock::given(method("PATCH"))
+        .and(path("/v1/checkout-sessions/token/cst_test_abc/amount"))
+        .respond_with(ok(session))
+        .mount(&server)
+        .await;
+
+    let session = public_client(&server)
+        .checkout_sessions()
+        .update_amount("cst_test_abc", UpdateCheckoutAmount::new(5000i64))
+        .await
+        .unwrap();
+    assert_eq!(session.customer_entered_amount, Some(5000));
+    let request = only_request(&server).await;
+    assert_eq!(body(&request), json!({ "amount": 5000 }));
+}
+
+#[tokio::test]
+async fn public_prepare_sends_the_payer() {
+    let server = MockServer::start().await;
+    let mut session = checkout_session();
+    session["status"] = json!("PROCESSING");
+    session["payment_id"] = json!("pmt_test_1");
+    session["payer_email"] = json!("ada@example.com");
+    Mock::given(method("POST"))
+        .and(path("/v1/checkout-sessions/token/cst_test_abc/prepare"))
+        .respond_with(ok(json!({
+            "checkout_session": session,
+            "payment": { "object": "payment", "id": "pmt_test_1", "status": "REQUIRES_CONFIRMATION", "amount": 59800 },
+        })))
+        .mount(&server)
+        .await;
+
+    let payer = CheckoutPayer::new().name("Ada Lovelace").email("ada@example.com").billing_address(None);
+    let prepared = public_client(&server)
+        .checkout_sessions()
+        .prepare("cst_test_abc", PrepareCheckoutSession::new().payer(payer))
+        .await
+        .unwrap();
+    assert_eq!(prepared.checkout_session.status, CheckoutSessionStatus::Processing);
+    assert_eq!(prepared.payment["id"], "pmt_test_1");
+
+    let request = only_request(&server).await;
+    assert_eq!(
+        body(&request),
+        json!({ "payer": { "name": "Ada Lovelace", "email": "ada@example.com", "billing_address": null } })
+    );
+}
+
+#[tokio::test]
+async fn a_newer_api_does_not_break_reading() {
+    let server = MockServer::start().await;
+    let mut newer = hosted_session();
+    newer["status"] = json!("ON_HOLD");
+    newer["amount_mode"] = json!("SUBSCRIPTION");
+    newer["collect_address"] = json!("SHIPPING");
+    newer["after_completion_type"] = json!("APP");
+    newer["a_new_field"] = json!({ "x": 1 });
+    newer["line_items"][0]["source_type"] = json!("COUPON");
+    newer["line_items"][0]["catalog"]["price"]["interval"] = json!("QUARTER");
+    newer["custom_fields_schema"][0]["type"] = json!("DATE");
+    Mock::given(method("GET")).respond_with(ok(newer)).mount(&server).await;
+
+    let session = public_client(&server).checkout_sessions().retrieve_by_token("cst_test_abc").await.unwrap();
+    assert_eq!(session.status, CheckoutSessionStatus::Unknown("ON_HOLD".into()));
+    assert_eq!(session.amount_mode.as_str(), "SUBSCRIPTION");
+    assert_eq!(session.collect_address.as_str(), "SHIPPING");
+    let item = &session.line_items.unwrap()[0];
+    assert_eq!(item.source_type.as_str(), "COUPON");
+    assert_eq!(
+        item.catalog.as_ref().unwrap().price.as_ref().unwrap().interval,
+        Some(BillingInterval::Unknown("QUARTER".into()))
+    );
+}

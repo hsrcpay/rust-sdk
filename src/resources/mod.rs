@@ -1,0 +1,29 @@
+//! One module per API resource. Each module adds its accessor to `Client` itself.
+
+pub mod account;
+pub mod billing_settings;
+pub mod charges;
+pub mod checkout_sessions;
+pub mod customer_credits;
+pub mod customers;
+pub mod disputes;
+pub mod entitlements;
+pub mod features;
+pub mod invoices;
+pub mod meters;
+pub mod payment_links;
+pub mod payment_methods;
+pub mod payment_provider_configs;
+pub mod payment_providers;
+pub mod payments;
+pub mod prices;
+pub mod product_features;
+pub mod products;
+pub mod refunds;
+pub mod reports;
+pub mod routing_plans;
+pub mod routing_policy;
+pub mod search;
+pub mod subscriptions;
+pub mod transactions;
+pub mod webhooks;

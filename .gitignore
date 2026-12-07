@@ -1,0 +1,15 @@
+# build output
+/target
+
+# dotenv environment variable files
+.env
+.env.*
+!.env.example
+
+# editors
+.idea
+.vscode
+*.swp
+
+# Finder (macOS) folder config
+.DS_Store
