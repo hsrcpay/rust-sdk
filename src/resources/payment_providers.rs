@@ -149,7 +149,7 @@ pub struct ProviderField {
     pub placeholder: Option<String>,
     /// Display order.
     #[serde(default)]
-    pub order: Option<i64>,
+    pub order: Option<f64>,
 }
 
 params! {

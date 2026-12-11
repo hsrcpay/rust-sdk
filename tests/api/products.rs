@@ -141,7 +141,8 @@ async fn delete_sends_a_delete() {
         .mount(&server)
         .await;
 
-    client(&server).products().delete("prod_test_1").await.unwrap();
+    let result = client(&server).products().delete("prod_test_1").await.unwrap();
+    assert!(result.success);
     let request = only_request(&server).await;
     assert!(request.body.is_empty());
 }

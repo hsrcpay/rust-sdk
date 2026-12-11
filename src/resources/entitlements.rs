@@ -145,8 +145,9 @@ impl CreditLedger<'_> {
 
     /// Corrects the balance of one credit feature. `POST /v1/customers/{id}/credit-ledger/adjustments`
     ///
-    /// A negative amount draws on the spendable balance and is refused with `insufficient_credit` when it holds
-    /// less. Repeating `idempotency_key` with the same amount returns the first result with `replayed: true`.
+    /// The SDK sends `amount` as given: one that is zero or not a signed decimal fails with 400
+    /// `invalid_adjust_amount`. A negative amount draws on the spendable balance and is refused with
+    /// `insufficient_credit` when it holds less. Repeating `idempotency_key` with the same amount returns the first result with `replayed: true`.
     pub fn adjust(&self, customer_id: &str, params: AdjustCreditLedger) -> Call<CreditAdjustment> {
         let request = Request::post(&["v1", "customers", customer_id, "credit-ledger", "adjustments"])
             .query_param("account_id", params.account_id.as_deref())

@@ -1,13 +1,13 @@
-use hsrcpay::Currency;
 use hsrcpay::account::{
     AccountCountry, AccountTimezone, ActivityActorType, ActivityCategory, ActivityOutcome, ListAccountActivity,
     ListSettingsAudit, SettingsAuditAction, SettingsAuditActorType, SettingsMode, UpdateAccount, UpdateAccountSettings,
 };
+use hsrcpay::{Currency, ErrorKind};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-use crate::common::{body, client, ok, only_request, query};
+use crate::common::{body, client, failure, ok, only_request, query};
 
 fn account() -> Value {
     json!({
@@ -133,6 +133,35 @@ async fn update_sends_a_put_with_the_fields() {
         body(&request),
         json!({ "name": "Acme", "timezone": "America/New_York", "metadata": { "tier": "gold" } })
     );
+}
+
+#[tokio::test]
+async fn delete_sends_a_delete_and_reads_the_result() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/v1/accounts/ac_test_1"))
+        .respond_with(ok(json!({ "success": true })))
+        .mount(&server)
+        .await;
+
+    let result = client(&server).account().delete("ac_test_1").await.unwrap();
+    assert!(result.success);
+    let request = only_request(&server).await;
+    assert!(request.body.is_empty());
+}
+
+#[tokio::test]
+async fn delete_of_a_live_account_is_a_permission_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/v1/accounts/ac_live_1"))
+        .respond_with(failure(403, "Live accounts cannot be deleted", None))
+        .mount(&server)
+        .await;
+
+    let error = client(&server).account().delete("ac_live_1").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Permission);
+    assert_eq!(error.status(), Some(403));
 }
 
 #[tokio::test]

@@ -10,7 +10,7 @@ use crate::http::{Call, HttpClient, Request};
 use crate::{Client, Currency, Metadata};
 
 impl Client {
-    /// The account: `retrieve`, `update`, its `settings` and its `activity`.
+    /// The account: `retrieve`, `update`, `delete` (sandbox only), its `settings` and its `activity`.
     pub fn account(&self) -> Accounts<'_> {
         Accounts { http: self.http() }
     }
@@ -44,6 +44,20 @@ impl<'a> Accounts<'a> {
         let request = Request::put(&["v1", "accounts", account_id]).json(&params);
         Call::data(self.http, request)
     }
+
+    /// Deletes a sandbox account. Only a sandbox key (`sk_test_...`) can do it; with a live key the API answers
+    /// 403, because live accounts cannot be deleted. `DELETE /v1/accounts/{id}`
+    pub fn delete(&self, account_id: &str) -> Call<DeleteAccountResult> {
+        Call::data(self.http, Request::delete(&["v1", "accounts", account_id]))
+    }
+}
+
+/// Result of `account().delete(..)`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeleteAccountResult {
+    /// Whether the account was deleted.
+    pub success: bool,
 }
 
 /// The account settings API. Get it with [`Accounts::settings`].

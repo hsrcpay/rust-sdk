@@ -23,7 +23,7 @@ fn provider() -> Value {
             "required": true,
             "help_text": null,
             "placeholder": "sk_live_...",
-            "order": 1,
+            "order": 1.5,
         }],
         "options_fields": [],
         "credentials_schema": { "type": "object" },
@@ -62,6 +62,7 @@ async fn list_sends_the_filters_and_a_false_sandbox_mode() {
     assert_eq!(stripe.environments[1], ProviderEnvironment::Sandbox);
     assert!(stripe.credentials_fields[0].secret);
     assert_eq!(stripe.credentials_fields[0].help_text, None);
+    assert_eq!(stripe.credentials_fields[0].order, Some(1.5));
     assert_eq!(stripe.options_schema, None);
 
     let request = only_request(&server).await;
