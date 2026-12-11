@@ -1,6 +1,6 @@
 [package]
 name = "hsrcpay"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Official Rust SDK for HSRCPay: payments, checkout, subscriptions, invoices and webhooks with typed requests, built-in retries and idempotency."
