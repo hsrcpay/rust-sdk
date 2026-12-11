@@ -97,7 +97,8 @@ pub struct WebhookDeliveries<'a> {
 }
 
 impl WebhookDeliveries<'_> {
-    /// Returns one page of deliveries, newest first. `GET /v1/webhooks/deliveries`
+    /// Returns one page of deliveries, newest first, each with its attempts and its webhook.
+    /// `GET /v1/webhooks/deliveries`
     pub fn list(&self, params: ListWebhookDeliveries) -> Call<Page<WebhookDelivery>> {
         Call::page(self.http, Request::get(&["v1", "webhooks", "deliveries"]).query(&params))
     }
@@ -196,10 +197,10 @@ pub struct WebhookDelivery {
     pub created_at: String,
     /// When the delivery last changed, ISO 8601.
     pub updated_at: String,
-    /// The attempts, newest first. Present on `retrieve`.
+    /// The attempts, newest first. Present on `retrieve` and on each delivery of `list`.
     #[serde(default)]
     pub delivery_attempts: Option<Vec<WebhookDeliveryAttempt>>,
-    /// The webhook of the delivery. Present on `retrieve`.
+    /// The webhook of the delivery. Present on `retrieve` and on each delivery of `list`.
     #[serde(default)]
     pub webhook: Option<Webhook>,
 }

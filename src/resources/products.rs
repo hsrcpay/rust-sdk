@@ -65,8 +65,8 @@ impl<'a> Products<'a> {
 
     /// Deletes a product. Only works for a product without prices that nothing references; archive the
     /// others. `DELETE /v1/products/{id}`
-    pub fn delete(&self, product_id: &str) -> Call<()> {
-        Call::empty(self.http, Request::delete(&["v1", "products", product_id]))
+    pub fn delete(&self, product_id: &str) -> Call<DeleteProductResult> {
+        Call::data(self.http, Request::delete(&["v1", "products", product_id]))
     }
 
     /// Counts what references a product and says whether it can still be deleted.
@@ -204,6 +204,14 @@ impl PackageDimensions {
     pub fn new(height: f64, length: f64, weight: f64, width: f64) -> Self {
         PackageDimensions { height, length, weight, width }
     }
+}
+
+/// Result of `products().delete(..)`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeleteProductResult {
+    /// Whether the product was deleted.
+    pub success: bool,
 }
 
 /// What references a product.

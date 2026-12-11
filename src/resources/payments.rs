@@ -583,10 +583,11 @@ pub struct TimelineText {
 // ---------------------------------------------------------------------------------------------------------------
 
 params! {
-    /// What a payment asks for. Every field is optional.
+    /// What a payment asks for. Every field is optional; `card` needs its `authentication`.
     ///
-    /// On `create` it sets the payment's preferences; on `confirm` it overrides them for that confirm, and the
-    /// fields left out keep the payment's value. Also read back on [`Payment::preferences`].
+    /// On `confirm` it overrides the payment's preferences for that confirm, and the fields left out keep the
+    /// payment's value. Also read back on [`Payment::preferences`], where the API fills in `capture` and `card`.
+    /// `create` takes [`CreatePaymentPreferences`]; a `PaymentPreferences` converts into one.
     #[derive(::serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct PaymentPreferences {
@@ -606,13 +607,60 @@ params! {
 }
 
 params! {
-    /// Card options of [`PaymentPreferences`].
+    /// Card options of [`PaymentPreferences`]. A confirm that overrides them must say the authentication.
     #[derive(::serde::Deserialize)]
     pub struct CardPreferences {
         required {
             /// 3D Secure use: `automatic` (default), `required` or `off`.
             authentication: CardAuthentication,
         }
+    }
+}
+
+params! {
+    /// What a new payment asks for, on `payments().create(..)`. Every field is optional; the API fills in
+    /// `automatic` for `capture` and for the card authentication.
+    #[serde(rename_all = "camelCase")]
+    pub struct CreatePaymentPreferences {
+        /// Allowed method kinds; unset means every kind the account can use.
+        method_kinds: Vec<MethodKind>,
+        /// `automatic` (default) captures on success, `manual` only authorizes. Installments need `automatic`.
+        capture: CaptureMethod,
+        /// Card options.
+        card: CreateCardPreferences,
+        /// Who initiates a payment with a saved method.
+        reuse: Reuse,
+        /// Where the customer pays; picks a redirect or a QR code for wallets.
+        channel: Channel,
+        /// Pins these provider configs, in order; the routing policy is skipped.
+        config_ids: Vec<String>,
+    }
+}
+
+params! {
+    /// Card options of [`CreatePaymentPreferences`]. Every field is optional.
+    pub struct CreateCardPreferences {
+        /// 3D Secure use: `automatic` (default), `required` or `off`.
+        authentication: CardAuthentication,
+    }
+}
+
+impl From<PaymentPreferences> for CreatePaymentPreferences {
+    fn from(preferences: PaymentPreferences) -> Self {
+        CreatePaymentPreferences {
+            method_kinds: preferences.method_kinds,
+            capture: preferences.capture,
+            card: preferences.card.map(CreateCardPreferences::from),
+            reuse: preferences.reuse,
+            channel: preferences.channel,
+            config_ids: preferences.config_ids,
+        }
+    }
+}
+
+impl From<CardPreferences> for CreateCardPreferences {
+    fn from(card: CardPreferences) -> Self {
+        CreateCardPreferences { authentication: Some(card.authentication) }
     }
 }
 
@@ -633,8 +681,8 @@ params! {
         product_id: String,
         /// Catalog price this payment sells. Without `amount`, its unit amount is charged.
         price_id: String,
-        /// What the payment asks for.
-        preferences: PaymentPreferences,
+        /// What the payment asks for. A [`PaymentPreferences`] converts into it.
+        preferences: CreatePaymentPreferences,
         /// Number of installments, 1 to 64. Needs automatic capture.
         installments: u32,
         /// At most 100 keys.
@@ -869,12 +917,13 @@ pub struct Card {
     pub month: String,
     /// Expiry year, two or four digits.
     pub year: String,
-    /// Security code.
-    pub cvv: String,
+    /// Security code. Optional: some flows send none. `None` and an empty string are both sent as no CVV.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cvv: Option<String>,
 }
 
 impl Card {
-    /// Card data from its parts.
+    /// Card data from its parts, with the security code.
     pub fn new(
         name: impl Into<String>,
         pan: impl Into<String>,
@@ -882,7 +931,23 @@ impl Card {
         year: impl Into<String>,
         cvv: impl Into<String>,
     ) -> Self {
-        Card { name: name.into(), pan: pan.into(), month: month.into(), year: year.into(), cvv: cvv.into() }
+        Card::without_cvv(name, pan, month, year).cvv(cvv)
+    }
+
+    /// Card data without a security code, for the flows that send none.
+    pub fn without_cvv(
+        name: impl Into<String>,
+        pan: impl Into<String>,
+        month: impl Into<String>,
+        year: impl Into<String>,
+    ) -> Self {
+        Card { name: name.into(), pan: pan.into(), month: month.into(), year: year.into(), cvv: None }
+    }
+
+    /// Sets the security code.
+    pub fn cvv(mut self, cvv: impl Into<String>) -> Self {
+        self.cvv = Some(cvv.into());
+        self
     }
 }
 
@@ -901,7 +966,7 @@ impl fmt::Debug for Card {
             .field("pan", &pan)
             .field("month", &self.month)
             .field("year", &self.year)
-            .field("cvv", &"***")
+            .field("cvv", &self.cvv.as_ref().map(|_| "***"))
             .finish()
     }
 }

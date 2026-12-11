@@ -1,9 +1,9 @@
 use hsrcpay::charges::{CustomerAction, DeclineClass};
 use hsrcpay::payments::{
-    CaptureMethod, Card, CardAuthentication, CardPreferences, Channel, ConfirmPayment, CreatePayment, CryptoInput,
-    ListPayments, ListTimeline, MethodKind, NextAction, PayerIdentity, PaymentMethodInput, PaymentPreferences,
-    PaymentStatus, RefundDestinationInput, RefundPayment, RetrievePayment, TimelineActor, TimelineSeverity,
-    WalletBrand, WalletInput,
+    CaptureMethod, Card, CardAuthentication, CardPreferences, Channel, ConfirmPayment, CreateCardPreferences,
+    CreatePayment, CreatePaymentPreferences, CryptoInput, ListPayments, ListTimeline, MethodKind, NextAction,
+    PayerIdentity, PaymentMethodInput, PaymentPreferences, PaymentStatus, RefundDestinationInput, RefundPayment,
+    RetrievePayment, TimelineActor, TimelineSeverity, WalletBrand, WalletInput,
 };
 use hsrcpay::refunds::RefundReason;
 use hsrcpay::routing_plans::RoutingOrigin;
@@ -264,6 +264,34 @@ fn card_debug_hides_the_number_and_the_cvv() {
     }
     let short = Card::new("A", "4242", "1", "30", "12");
     assert!(!format!("{short:?}").contains("4242"));
+}
+
+#[test]
+fn a_card_without_a_cvv_leaves_it_out() {
+    let card = Card::without_cvv("Ada Lovelace", "4242424242424242", "12", "2030");
+    assert_eq!(card.cvv, None);
+    assert!(format!("{card:?}").contains("cvv: None"));
+    assert_eq!(
+        serde_json::to_value(PaymentMethodInput::card(card.clone())).unwrap(),
+        json!({
+            "type": "card",
+            "data": { "name": "Ada Lovelace", "pan": "4242424242424242", "month": "12", "year": "2030" },
+        })
+    );
+    assert_eq!(card.cvv("123"), Card::new("Ada Lovelace", "4242424242424242", "12", "2030", "123"));
+}
+
+#[test]
+fn create_preferences_leave_the_card_authentication_to_the_api() {
+    let params = CreatePayment::new().preferences(CreatePaymentPreferences::new().card(CreateCardPreferences::new()));
+    assert_eq!(serde_json::to_value(&params).unwrap(), json!({ "preferences": { "card": {} } }));
+
+    let converted: CreatePaymentPreferences =
+        PaymentPreferences::new().card(CardPreferences::new(CardAuthentication::Off)).into();
+    assert_eq!(
+        converted,
+        CreatePaymentPreferences::new().card(CreateCardPreferences::new().authentication(CardAuthentication::Off))
+    );
 }
 
 #[tokio::test]
