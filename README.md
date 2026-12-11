@@ -21,7 +21,7 @@ cargo add hsrcpay
 Rust 1.85 or newer. TLS uses rustls by default; for the platform's TLS library:
 
 ```toml
-hsrcpay = { version = "0.0", default-features = false, features = ["native-tls"] }
+hsrcpay = { version = "0.1", default-features = false, features = ["native-tls"] }
 ```
 
 ## Quick start
