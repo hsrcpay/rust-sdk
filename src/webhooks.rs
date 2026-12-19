@@ -15,6 +15,10 @@ use sha2::Sha256;
 
 use crate::error::Error;
 
+/// The webhook endpoint resource types (`Webhook`, `CreateWebhookParams`, ...), re-exported here because this module
+/// takes the `webhooks` name at the crate root.
+pub use crate::resources::webhooks::*;
+
 /// Headers that carry the signature of a delivery, in the order they are read.
 pub const SIGNATURE_HEADERS: &[&str] = &["Hsrcpay-Signature", "X-Hsrcpay-Signature"];
 /// Largest accepted age of a timestamped signature.

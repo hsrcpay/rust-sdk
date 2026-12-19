@@ -181,7 +181,7 @@ string_enum! {
 }
 
 /// `PaymentProviderConfig`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PaymentProviderConfig {
     pub object: String,
@@ -207,6 +207,30 @@ pub struct PaymentProviderConfig {
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fee_rules: Option<Vec<PaymentProviderConfigFeeRule>>,
+}
+impl std::fmt::Debug for PaymentProviderConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PaymentProviderConfig")
+            .field("object", &self.object)
+            .field("id", &self.id)
+            .field("stats", &self.stats)
+            .field("account_id", &self.account_id)
+            .field("name", &self.name)
+            .field("provider_identifier", &self.provider_identifier)
+            .field("status", &self.status)
+            .field("webhook_url", &self.webhook_url)
+            .field("credentials", &"[redacted]")
+            .field("options", &self.options)
+            .field("allowed_capabilities", &self.allowed_capabilities)
+            .field("definition_hash_at_write", &self.definition_hash_at_write)
+            .field("definition_issues", &self.definition_issues)
+            .field("metadata", &self.metadata)
+            .field("deleted", &self.deleted)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .field("fee_rules", &self.fee_rules)
+            .finish()
+    }
 }
 
 /// Only on the list with `include_stats=true`.
@@ -289,7 +313,7 @@ impl ListPaymentProviderConfigsParams {
 }
 
 /// `CreatePaymentProviderConfigParams`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct CreatePaymentProviderConfigParams {
     #[serde(skip)]
@@ -309,6 +333,21 @@ pub struct CreatePaymentProviderConfigParams {
     pub allowed_capabilities: Vec<std::collections::BTreeMap<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::types::Metadata>,
+}
+
+impl std::fmt::Debug for CreatePaymentProviderConfigParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatePaymentProviderConfigParams")
+            .field("account_id", &self.account_id)
+            .field("name", &self.name)
+            .field("provider_identifier", &self.provider_identifier)
+            .field("status", &self.status)
+            .field("credentials", &"[redacted]")
+            .field("options", &self.options)
+            .field("allowed_capabilities", &self.allowed_capabilities)
+            .field("metadata", &self.metadata)
+            .finish()
+    }
 }
 
 impl CreatePaymentProviderConfigParams {
@@ -357,7 +396,7 @@ impl CreatePaymentProviderConfigParams {
 }
 
 /// `UpdatePaymentProviderConfigParams`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Clone, Default, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct UpdatePaymentProviderConfigParams {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -375,6 +414,19 @@ pub struct UpdatePaymentProviderConfigParams {
     pub allowed_capabilities: Option<Vec<std::collections::BTreeMap<String, serde_json::Value>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::types::Metadata>,
+}
+
+impl std::fmt::Debug for UpdatePaymentProviderConfigParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdatePaymentProviderConfigParams")
+            .field("name", &self.name)
+            .field("status", &self.status)
+            .field("credentials", &"[redacted]")
+            .field("options", &self.options)
+            .field("allowed_capabilities", &self.allowed_capabilities)
+            .field("metadata", &self.metadata)
+            .finish()
+    }
 }
 
 impl UpdatePaymentProviderConfigParams {
@@ -697,6 +749,6 @@ pub struct PaymentProviderConfigFeeRuleOptionsPercentBps {
 pub enum CreatePaymentProviderConfigFeeRuleParamsFixedMinor {
     /// A `String` value.
     String(String),
-    /// A `f64` value.
+    /// A `Number` value.
     Number(f64),
 }

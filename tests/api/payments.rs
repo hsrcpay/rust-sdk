@@ -1,22 +1,30 @@
-use hsrcpay::charges::{CustomerAction, DeclineClass};
 use hsrcpay::payments::{
-    CaptureMethod, Card, CardAuthentication, CardPreferences, Channel, ConfirmPayment, CreateCardPreferences,
-    CreatePayment, CreatePaymentPreferences, CryptoInput, ListPayments, ListTimeline, MethodKind, NextAction,
-    PayerIdentity, PaymentMethodInput, PaymentPreferences, PaymentStatus, RefundDestinationInput, RefundPayment,
-    RetrievePayment, TimelineActor, TimelineSeverity, WalletBrand, WalletInput,
+    ConfirmPaymentParams, ConfirmPaymentParamsPayerIdentity, ConfirmPaymentParamsPaymentMethod,
+    ConfirmPaymentParamsPaymentMethod1, ConfirmPaymentParamsPaymentMethod1Data,
+    ConfirmPaymentParamsPaymentMethod1Data1, ConfirmPaymentParamsPaymentMethod1Data2,
+    ConfirmPaymentParamsPaymentMethod1Data2Brand, ConfirmPaymentParamsPaymentMethod1Data3,
+    ConfirmPaymentParamsPaymentMethod1Type, ConfirmPaymentParamsPaymentMethod2, ConfirmPaymentParamsPaymentMethod3,
+    ConfirmPaymentParamsPreferences, CreatePaymentParams, CreatePaymentParamsPreferences,
+    CreatePaymentParamsPreferencesCapture, CreatePaymentParamsPreferencesCard,
+    CreatePaymentParamsPreferencesCardAuthentication, CreatePaymentParamsPreferencesChannel,
+    CreatePaymentParamsPreferencesMethodKind, ListPaymentsParams, ListPaymentsParamsCustomerOp,
+    ListPaymentsParamsOrderBy, ListPaymentsParamsStatus, PaymentNextAction, PaymentRoutingOrigin, PaymentStatus,
+    PaymentTimelineEntryActor, PaymentTimelineEntrySeverity, RefundPaymentParams, RefundPaymentParamsDestination,
+    RefundPaymentParamsReason, RetrievePaymentParams, TimelinePaymentParams,
 };
-use hsrcpay::refunds::RefundReason;
-use hsrcpay::routing_plans::RoutingOrigin;
-use hsrcpay::{Currency, ErrorKind, Metadata};
+use hsrcpay::{Currency, Metadata};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::charges::{attempt, charge};
-use crate::common::{body, client, created, failure, ok, only_request, page, public_client, query};
+use crate::common::{
+    assert_generated_idempotency_key, body, client, created, header, idempotency_key, ok, only_request, page, pairs,
+    public_client, query, requests,
+};
 use crate::routing_plans::routing_plan;
 
-fn payment() -> Value {
+pub fn payment() -> Value {
     json!({
         "object": "payment",
         "id": "pmt_test_1",
@@ -45,44 +53,61 @@ fn expanded_payment() -> Value {
     payment["routing_plans"] = json!([routing_plan()]);
     payment["customer"] = json!({ "object": "customer", "id": "cus_test_1" });
     payment["events"] = json!([{ "type": "payment.created" }]);
+    payment["payment_method_summary"] = json!({ "method_key": "card:visa", "brand": "visa", "last4": "4242" });
+    payment["platform_fee"] = json!({ "amount": 25, "currency": "TRY" });
     payment
 }
 
-fn pairs<const N: usize>(expected: [(&str, &str); N]) -> Vec<(String, String)> {
-    expected.map(|(key, value)| (key.to_owned(), value.to_owned())).to_vec()
+fn card() -> ConfirmPaymentParamsPaymentMethod {
+    let data =
+        ConfirmPaymentParamsPaymentMethod1Data1::new("Ada Lovelace", "4242424242424242", "12", "2030").cvv("123");
+    ConfirmPaymentParamsPaymentMethod::ConfirmPaymentParamsPaymentMethod1(ConfirmPaymentParamsPaymentMethod1::new(
+        ConfirmPaymentParamsPaymentMethod1Type::Card,
+        ConfirmPaymentParamsPaymentMethod1Data::ConfirmPaymentParamsPaymentMethod1Data1(data),
+    ))
 }
 
 #[tokio::test]
-async fn create_sends_the_body_and_the_account() {
+async fn create_sends_the_body_the_account_and_an_idempotency_key() {
     let server = MockServer::start().await;
     Mock::given(method("POST")).and(path("/v1/payments")).respond_with(created(payment())).mount(&server).await;
 
     let mut metadata = Metadata::new();
     metadata.insert("cart_id".into(), json!("CART-1042"));
-    let params = CreatePayment::new()
+    let params = CreatePaymentParams::new()
         .account_id("acc_test_1")
         .amount(2500)
         .currency(Currency::Try)
         .price_id("price_test_1")
-        .installments(3u32)
+        .installments(3)
         .metadata(metadata)
         .preferences(
-            PaymentPreferences::new()
-                .capture(CaptureMethod::Automatic)
-                .card(CardPreferences::new(CardAuthentication::Required))
-                .method_kinds([MethodKind::Card, MethodKind::Wallet])
-                .channel(Channel::MobileApp)
+            CreatePaymentParamsPreferences::new()
+                .capture(CreatePaymentParamsPreferencesCapture::Automatic)
+                .card(
+                    CreatePaymentParamsPreferencesCard::new()
+                        .authentication(CreatePaymentParamsPreferencesCardAuthentication::Required),
+                )
+                .method_kinds([
+                    CreatePaymentParamsPreferencesMethodKind::Card,
+                    CreatePaymentParamsPreferencesMethodKind::Wallet,
+                ])
+                .channel(CreatePaymentParamsPreferencesChannel::MobileApp)
                 .config_ids(["ppc_test_1".to_owned()]),
         );
     let payment = client(&server).payments().create(params).await.unwrap();
     assert_eq!(payment.status, PaymentStatus::RequiresAction);
-    assert_eq!(payment.preferences.capture, Some(CaptureMethod::Manual));
-    assert_eq!(payment.preferences.config_ids.as_deref(), Some(&["ppc_test_1".to_owned()][..]));
-    assert_eq!(payment.routing_origin, Some(RoutingOrigin::Pinned));
-    assert!(matches!(payment.next_action, Some(NextAction::ThreeDsForm { ref url, .. }) if url.ends_with("/abc")));
+    assert_eq!(payment.amount, 2500.0);
+    assert_eq!(payment.preferences["capture"], "manual");
+    assert_eq!(payment.preferences["configIds"], json!(["ppc_test_1"]));
+    assert_eq!(payment.routing_origin, Some(PaymentRoutingOrigin::Pinned));
+    assert!(
+        matches!(payment.next_action, Some(PaymentNextAction::ThreeDsForm(ref form)) if form.url.ends_with("/abc"))
+    );
 
     let request = only_request(&server).await;
-    assert_eq!(query(&request), pairs([("account_id", "acc_test_1")]));
+    assert_generated_idempotency_key(&request);
+    assert_eq!(query(&request), pairs(&[("account_id", "acc_test_1")]));
     assert_eq!(
         body(&request),
         json!({
@@ -102,22 +127,32 @@ async fn create_sends_the_body_and_the_account() {
     );
 }
 
+#[test]
+fn create_preferences_leave_unset_fields_out() {
+    let params = CreatePaymentParams::new()
+        .preferences(CreatePaymentParamsPreferences::new().card(CreatePaymentParamsPreferencesCard::new()));
+    assert_eq!(serde_json::to_value(&params).unwrap(), json!({ "preferences": { "card": {} } }));
+    let params = CreatePaymentParams::new().account_id("acc_test_1");
+    assert_eq!(serde_json::to_value(&params).unwrap(), json!({}), "the account goes in the query");
+}
+
 #[tokio::test]
 async fn retrieve_reads_one_payment() {
     let server = MockServer::start().await;
     Mock::given(method("GET")).and(path("/v1/payments/pmt_test_1")).respond_with(ok(payment())).mount(&server).await;
 
-    let payment = client(&server).payments().retrieve("pmt_test_1").await.unwrap();
-    assert_eq!(payment.amount, 2500);
+    let payment = client(&server).payments().retrieve("pmt_test_1", RetrievePaymentParams::new()).await.unwrap();
     assert_eq!(payment.currency, Currency::Try);
     assert_eq!(payment.customer_id, None);
-    assert_eq!(payment.metadata["cart_id"], "CART-1042");
+    assert_eq!(payment.metadata.unwrap()["cart_id"], "CART-1042");
     assert_eq!(payment.charges, None);
-    assert!(query(&only_request(&server).await).is_empty());
+    let request = only_request(&server).await;
+    assert!(query(&request).is_empty());
+    assert_eq!(idempotency_key(&request), None);
 }
 
 #[tokio::test]
-async fn retrieve_with_sends_the_expansions() {
+async fn retrieve_sends_the_expansions() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/payments/pmt_test_1"))
@@ -125,23 +160,26 @@ async fn retrieve_with_sends_the_expansions() {
         .mount(&server)
         .await;
 
-    let params = RetrievePayment::new()
+    let params = RetrievePaymentParams::new()
         .include_charges(true)
         .include_routing_plans(true)
         .include_events(true)
         .include_customer(true)
+        .include_payment_method(false)
         .account_id("acc_test_1");
-    let payment = client(&server).payments().retrieve_with("pmt_test_1", params).await.unwrap();
+    let payment = client(&server).payments().retrieve("pmt_test_1", params).await.unwrap();
     assert_eq!(payment.charges.unwrap()[0].id, "ch_test_1");
-    assert_eq!(payment.latest_attempt.unwrap().decline_class, Some(DeclineClass::Soft));
+    assert_eq!(payment.latest_attempt.unwrap().decline_class.as_deref(), Some("soft"));
     assert_eq!(payment.routing_plans.unwrap()[0].id, "rp_test_1");
     assert_eq!(payment.customer.unwrap()["id"], "cus_test_1");
     assert_eq!(payment.events.unwrap().len(), 1);
+    assert_eq!(payment.payment_method_summary.unwrap().last4.as_deref(), Some("4242"));
+    assert_eq!(payment.platform_fee.unwrap().amount, 25.0);
 
     let request = only_request(&server).await;
     assert_eq!(
         query(&request),
-        pairs([
+        pairs(&[
             ("account_id", "acc_test_1"),
             ("include_charges", "true"),
             ("include_customer", "true"),
@@ -156,11 +194,15 @@ async fn list_sends_the_filters() {
     let server = MockServer::start().await;
     Mock::given(method("GET")).and(path("/v1/payments")).respond_with(page(vec![payment()])).mount(&server).await;
 
-    let params = ListPayments::new()
+    let params = ListPaymentsParams::new()
         .customer_id("cus_test_1")
         .product_id("prod_test_1")
-        .page(2u32)
-        .limit(50u32)
+        .status(ListPaymentsParamsStatus::List(vec!["SUCCEEDED".into(), "REFUNDED".into()]))
+        .routing_origin(ListPaymentsParamsStatus::String("POLICY".into()))
+        .customer("ada")
+        .customer_op(ListPaymentsParamsCustomerOp::Contains)
+        .amount_eq(2500)
+        .order_by(ListPaymentsParamsOrderBy::UpdatedAt)
         .include_charges(false);
     let payments = client(&server).payments().list(params).await.unwrap();
     assert_eq!(payments.data[0].id, "pmt_test_1");
@@ -169,7 +211,17 @@ async fn list_sends_the_filters() {
     let request = only_request(&server).await;
     assert_eq!(
         query(&request),
-        pairs([("customer_id", "cus_test_1"), ("limit", "50"), ("page", "2"), ("product_id", "prod_test_1"),])
+        pairs(&[
+            ("amount_eq", "2500"),
+            ("customer", "ada"),
+            ("customer_id", "cus_test_1"),
+            ("customer_op", "contains"),
+            ("order_by", "updated_at"),
+            ("product_id", "prod_test_1"),
+            ("routing_origin", "POLICY"),
+            ("status", "REFUNDED"),
+            ("status", "SUCCEEDED"),
+        ])
     );
 }
 
@@ -197,10 +249,16 @@ async fn confirm_sends_a_card_and_reads_a_decline() {
         .mount(&server)
         .await;
 
-    let card = Card::new("Ada Lovelace", "4242424242424242", "12", "2030", "123");
-    let params = ConfirmPayment::new(PaymentMethodInput::card(card).save(true))
-        .preferences(PaymentPreferences::new().capture(CaptureMethod::Manual))
-        .payer_identity(PayerIdentity::new().ip_address(Some("203.0.113.9".to_owned())).user_agent(None));
+    let ConfirmPaymentParamsPaymentMethod::ConfirmPaymentParamsPaymentMethod1(method_input) = card() else {
+        unreachable!()
+    };
+    let params = ConfirmPaymentParams::new(ConfirmPaymentParamsPaymentMethod::ConfirmPaymentParamsPaymentMethod1(
+        method_input.save(true),
+    ))
+    .preferences(ConfirmPaymentParamsPreferences::new().capture(CreatePaymentParamsPreferencesCapture::Manual))
+    .payer_identity(
+        ConfirmPaymentParamsPayerIdentity::new().ip_address(Some("203.0.113.9".to_owned())).user_agent(None),
+    );
     let confirmed = client(&server).payments().confirm("pmt_test_1", params).await.unwrap();
     let result = confirmed.confirm_result;
     assert!(!result.ok);
@@ -214,7 +272,7 @@ async fn confirm_sends_a_card_and_reads_a_decline() {
     assert_eq!(confirmed.payment.next_action, None);
 
     let request = only_request(&server).await;
-    assert!(!request.headers.contains_key("idempotency-key"));
+    assert_generated_idempotency_key(&request);
     assert_eq!(
         body(&request),
         json!({
@@ -231,75 +289,64 @@ async fn confirm_sends_a_card_and_reads_a_decline() {
 
 #[test]
 fn payment_method_inputs_have_the_api_shape() {
+    use ConfirmPaymentParamsPaymentMethod as Input;
+    use ConfirmPaymentParamsPaymentMethod1Data as Data;
+
+    let wallet = ConfirmPaymentParamsPaymentMethod1::new(
+        ConfirmPaymentParamsPaymentMethod1Type::Wallet,
+        Data::ConfirmPaymentParamsPaymentMethod1Data2(
+            ConfirmPaymentParamsPaymentMethod1Data2::new(ConfirmPaymentParamsPaymentMethod1Data2Brand::CashAppPay)
+                .cashtag("$ada"),
+        ),
+    );
+    let crypto = ConfirmPaymentParamsPaymentMethod1::new(
+        ConfirmPaymentParamsPaymentMethod1Type::Crypto,
+        Data::ConfirmPaymentParamsPaymentMethod1Data3(
+            ConfirmPaymentParamsPaymentMethod1Data3::new("usdc", "solana").refund_address("So1ana"),
+        ),
+    );
+    let no_cvv = ConfirmPaymentParamsPaymentMethod1::new(
+        ConfirmPaymentParamsPaymentMethod1Type::Card,
+        Data::ConfirmPaymentParamsPaymentMethod1Data1(ConfirmPaymentParamsPaymentMethod1Data1::new(
+            "Ada",
+            "4242424242424242",
+            "12",
+            "2030",
+        )),
+    );
     let cases = [
-        (PaymentMethodInput::saved("pm_test_1"), json!({ "id": "pm_test_1" })),
-        (PaymentMethodInput::HostedCard, json!({ "type": "card", "hosted": true })),
         (
-            PaymentMethodInput::wallet(WalletInput::new(WalletBrand::CashAppPay).cashtag("$ada")),
+            Input::ConfirmPaymentParamsPaymentMethod3(ConfirmPaymentParamsPaymentMethod3::new("pm_test_1")),
+            json!({ "id": "pm_test_1" }),
+        ),
+        (
+            Input::ConfirmPaymentParamsPaymentMethod2(ConfirmPaymentParamsPaymentMethod2::new("card", true)),
+            json!({ "type": "card", "hosted": true }),
+        ),
+        (
+            Input::ConfirmPaymentParamsPaymentMethod1(wallet),
             json!({ "type": "wallet", "data": { "brand": "cash_app_pay", "cashtag": "$ada" } }),
         ),
         (
-            PaymentMethodInput::crypto(CryptoInput::new("usdc", "solana").refund_address("So1ana")).save(true),
-            json!({
-                "type": "crypto",
-                "data": { "asset": "usdc", "network": "solana", "refund_address": "So1ana" },
-                "save": true,
-            }),
+            Input::ConfirmPaymentParamsPaymentMethod1(crypto),
+            json!({ "type": "crypto", "data": { "asset": "usdc", "network": "solana", "refund_address": "So1ana" } }),
+        ),
+        (
+            Input::ConfirmPaymentParamsPaymentMethod1(no_cvv),
+            json!({ "type": "card", "data": { "name": "Ada", "pan": "4242424242424242", "month": "12", "year": "2030" } }),
         ),
     ];
     for (input, expected) in cases {
-        assert_eq!(serde_json::to_value(&input).unwrap(), expected);
+        assert_eq!(serde_json::to_value(ConfirmPaymentParams::new(input)).unwrap()["payment_method"], expected);
     }
-}
-
-#[test]
-fn card_debug_hides_the_number_and_the_cvv() {
-    let card = Card::new("Ada Lovelace", "4242424242424242", "12", "2030", "987");
-    let params = ConfirmPayment::new(PaymentMethodInput::card(card.clone()));
-    for text in [format!("{card:?}"), format!("{params:?}")] {
-        assert!(!text.contains("4242424242424242"), "{text}");
-        assert!(!text.contains("424242"), "{text}");
-        assert!(!text.contains("987"), "{text}");
-        assert!(text.contains("****4242"), "{text}");
-    }
-    let short = Card::new("A", "4242", "1", "30", "12");
-    assert!(!format!("{short:?}").contains("4242"));
-}
-
-#[test]
-fn a_card_without_a_cvv_leaves_it_out() {
-    let card = Card::without_cvv("Ada Lovelace", "4242424242424242", "12", "2030");
-    assert_eq!(card.cvv, None);
-    assert!(format!("{card:?}").contains("cvv: None"));
-    assert_eq!(
-        serde_json::to_value(PaymentMethodInput::card(card.clone())).unwrap(),
-        json!({
-            "type": "card",
-            "data": { "name": "Ada Lovelace", "pan": "4242424242424242", "month": "12", "year": "2030" },
-        })
-    );
-    assert_eq!(card.cvv("123"), Card::new("Ada Lovelace", "4242424242424242", "12", "2030", "123"));
-}
-
-#[test]
-fn create_preferences_leave_the_card_authentication_to_the_api() {
-    let params = CreatePayment::new().preferences(CreatePaymentPreferences::new().card(CreateCardPreferences::new()));
-    assert_eq!(serde_json::to_value(&params).unwrap(), json!({ "preferences": { "card": {} } }));
-
-    let converted: CreatePaymentPreferences =
-        PaymentPreferences::new().card(CardPreferences::new(CardAuthentication::Off)).into();
-    assert_eq!(
-        converted,
-        CreatePaymentPreferences::new().card(CreateCardPreferences::new().authentication(CardAuthentication::Off))
-    );
 }
 
 #[tokio::test]
-async fn confirm_is_retried_with_an_idempotency_key() {
+async fn confirm_is_retried_with_one_generated_idempotency_key() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/payments/pmt_test_1/confirm"))
-        .respond_with(failure(503, "Service unavailable", None))
+        .respond_with(ResponseTemplate::new(503))
         .up_to_n_times(1)
         .mount(&server)
         .await;
@@ -309,31 +356,31 @@ async fn confirm_is_retried_with_an_idempotency_key() {
         .mount(&server)
         .await;
 
-    let params = ConfirmPayment::new(PaymentMethodInput::saved("pm_test_1"));
-    let confirmed =
-        client(&server).payments().confirm("pmt_test_1", params).idempotency_key("order-1042-confirm").await.unwrap();
+    let confirmed = client(&server).payments().confirm("pmt_test_1", ConfirmPaymentParams::new(card())).await.unwrap();
     assert!(!confirmed.confirm_result.ok);
 
-    let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 2);
-    for request in &requests {
-        assert_eq!(request.headers["idempotency-key"], "order-1042-confirm");
-    }
+    let sent = requests(&server).await;
+    assert_eq!(sent.len(), 2);
+    assert_generated_idempotency_key(&sent[0]);
+    assert_eq!(idempotency_key(&sent[0]), idempotency_key(&sent[1]));
 }
 
 #[tokio::test]
-async fn confirm_is_sent_once_without_an_idempotency_key() {
+async fn confirm_sends_the_given_idempotency_key_on_every_attempt() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/payments/pmt_test_1/confirm"))
-        .respond_with(failure(503, "Service unavailable", None))
-        .mount(&server)
-        .await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(502)).up_to_n_times(1).mount(&server).await;
+    Mock::given(method("POST")).respond_with(ok(declined())).mount(&server).await;
 
-    let params = ConfirmPayment::new(PaymentMethodInput::saved("pm_test_1"));
-    let error = client(&server).payments().confirm("pmt_test_1", params).await.unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Server);
-    only_request(&server).await;
+    client(&server)
+        .payments()
+        .confirm("pmt_test_1", ConfirmPaymentParams::new(card()))
+        .idempotency_key("order-1042-confirm")
+        .await
+        .unwrap();
+
+    let sent = requests(&server).await;
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|request| idempotency_key(request).as_deref() == Some("order-1042-confirm")));
 }
 
 #[tokio::test]
@@ -350,31 +397,25 @@ async fn confirm_reads_every_next_action() {
     for action in actions {
         let server = MockServer::start().await;
         let mut reply = declined();
+        reply["payment"]["next_action"] = action.clone();
         reply["confirmResult"]["ok"] = json!(true);
         reply["confirmResult"]["paymentNextAction"] = action.clone();
-        reply["payment"]["next_action"] = action.clone();
         Mock::given(method("POST")).respond_with(ok(reply)).mount(&server).await;
 
-        let confirmed = client(&server)
-            .payments()
-            .confirm("pmt_test_1", ConfirmPayment::new(PaymentMethodInput::HostedCard))
-            .await
-            .unwrap();
-        let next = confirmed.confirm_result.payment_next_action.unwrap();
-        assert_eq!(next.kind(), action["type"].as_str().unwrap());
-        assert_eq!(serde_json::to_value(&next).unwrap(), action);
-        assert_eq!(confirmed.payment.next_action, Some(next.clone()));
-        match next {
-            NextAction::Redirect { url, .. } => assert_eq!(url, "https://pay.example/r"),
-            NextAction::Qr { data, expires_at, .. } => {
-                assert_eq!(data, "qr-data");
-                assert!(expires_at.is_some());
+        let confirmed =
+            client(&server).payments().confirm("pmt_test_1", ConfirmPaymentParams::new(card())).await.unwrap();
+        assert_eq!(confirmed.confirm_result.payment_next_action, Some(action.clone()));
+        match confirmed.payment.next_action.unwrap() {
+            PaymentNextAction::Redirect(redirect) => assert_eq!(redirect.url, "https://pay.example/r"),
+            PaymentNextAction::Qr(qr) => {
+                assert_eq!(qr.data, "qr-data");
+                assert!(qr.expires_at.is_some());
             }
-            NextAction::PushTransfer { amount, memo, .. } => {
-                assert_eq!(amount, "25.000000");
-                assert_eq!(memo, None);
+            PaymentNextAction::PushTransfer(transfer) => {
+                assert_eq!(transfer.amount, "25.000000");
+                assert_eq!(transfer.memo, None);
             }
-            NextAction::Unknown(value) => assert_eq!(value["deeplink"], "bank://pay"),
+            PaymentNextAction::Unknown => assert_eq!(action["type"], "bank_app"),
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -385,20 +426,24 @@ async fn capture_cancel_and_accept_post_to_their_routes() {
     let server = MockServer::start().await;
     Mock::given(method("POST")).respond_with(ok(payment())).mount(&server).await;
 
-    let payments = client(&server);
-    let payments = payments.payments();
+    let client = client(&server);
+    let payments = client.payments();
     payments.capture("pmt_test_1").await.unwrap();
     payments.cancel("pmt_test_1").await.unwrap();
     let accepted = payments.accept("pmt_test_1").await.unwrap();
     assert_eq!(accepted.id, "pmt_test_1");
 
-    let requests = server.received_requests().await.unwrap();
-    let paths: Vec<_> = requests.iter().map(|r| r.url.path().to_owned()).collect();
+    let sent = requests(&server).await;
+    let paths: Vec<_> = sent.iter().map(|r| r.url.path().to_owned()).collect();
     assert_eq!(
         paths,
-        ["/v1/payments/pmt_test_1/capture", "/v1/payments/pmt_test_1/cancel", "/v1/payments/pmt_test_1/accept",]
+        ["/v1/payments/pmt_test_1/capture", "/v1/payments/pmt_test_1/cancel", "/v1/payments/pmt_test_1/accept"]
     );
-    assert!(requests.iter().all(|r| r.body.is_empty()));
+    for request in &sent {
+        assert!(request.body.is_empty());
+        assert_eq!(header(request, "content-type"), None);
+        assert_generated_idempotency_key(request);
+    }
 }
 
 #[tokio::test]
@@ -412,15 +457,16 @@ async fn refund_sends_the_reason_and_the_destination() {
         .mount(&server)
         .await;
 
-    let params = RefundPayment::new()
-        .reason(RefundReason::Other)
+    let params = RefundPaymentParams::new()
+        .reason(RefundPaymentParamsReason::Other)
         .reason_other("duplicate order")
-        .destination(RefundDestinationInput::new("So1ana", "solana").asset("usdc"))
+        .destination(RefundPaymentParamsDestination::new("So1ana", "solana").asset("usdc"))
         .overpay_return(true);
     let payment = client(&server).payments().refund("pmt_test_1", params).await.unwrap();
     assert_eq!(payment.status, PaymentStatus::Refunded);
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(
         body(&request),
         json!({
@@ -447,9 +493,9 @@ async fn methods_lists_the_available_methods() {
         .await;
 
     let methods = client(&server).payments().methods("pmt_test_1").await.unwrap().methods;
-    assert_eq!(methods[0].kind, MethodKind::Card);
+    assert_eq!(methods[0].kind, "card");
     assert_eq!(methods[0].customer_countries, None);
-    assert_eq!(methods[1].customer_actions, [CustomerAction::Redirect, CustomerAction::Qr]);
+    assert_eq!(methods[1].customer_actions, ["redirect", "qr"]);
     assert_eq!(methods[1].customer_countries.as_deref(), Some(&["US".to_owned()][..]));
     only_request(&server).await;
 }
@@ -483,18 +529,18 @@ async fn timeline_sends_the_cursor() {
         .mount(&server)
         .await;
 
-    let params = ListTimeline::new().limit(50u32).starting_after("tle_0");
+    let params = TimelinePaymentParams::new().limit(50).starting_after("tle_0");
     let timeline = client(&server).payments().timeline("pmt_test_1", params).await.unwrap();
     assert!(timeline.has_more);
     let entry = &timeline.entries[0];
     assert_eq!(entry.r#type, "fallback.non_secure_started");
-    assert_eq!(entry.severity, TimelineSeverity::Warning);
-    assert_eq!(entry.actor, TimelineActor::System);
-    assert_eq!(entry.refs.attempt_no, Some(2));
+    assert_eq!(entry.severity, PaymentTimelineEntrySeverity::Warning);
+    assert_eq!(entry.actor, PaymentTimelineEntryActor::System);
+    assert_eq!(entry.refs.attempt_no, Some(2.0));
     assert_eq!(entry.default_text.title, "Retry without 3D Secure");
 
     let request = only_request(&server).await;
-    assert_eq!(query(&request), pairs([("limit", "50"), ("starting_after", "tle_0")]));
+    assert_eq!(query(&request), pairs(&[("limit", "50"), ("starting_after", "tle_0")]));
 }
 
 #[tokio::test]
@@ -525,35 +571,48 @@ async fn the_public_client_reads_confirms_and_lists() {
 
     let client = public_client(&server);
     let payments = client.payments();
-    assert_eq!(payments.retrieve("pmt_test_1").await.unwrap().amount, 2500);
-    payments.retrieve_with("pmt_test_1", RetrievePayment::new().include_charges(true)).await.unwrap();
-    let card = Card::new("Ada Lovelace", "4242424242424242", "12", "2030", "123");
-    payments.confirm("pmt_test_1", ConfirmPayment::new(card)).idempotency_key("checkout-pmt_test_1").await.unwrap();
+    assert_eq!(payments.retrieve("pmt_test_1", RetrievePaymentParams::new()).await.unwrap().amount, 2500.0);
+    payments.retrieve("pmt_test_1", RetrievePaymentParams::new().include_charges(true)).await.unwrap();
+    payments
+        .confirm("pmt_test_1", ConfirmPaymentParams::new(card()))
+        .idempotency_key("checkout-pmt_test_1")
+        .await
+        .unwrap();
     assert!(payments.methods("pmt_test_1").await.unwrap().methods.is_empty());
-    payments.timeline("pmt_test_1", ListTimeline::new()).await.unwrap();
+    payments.timeline("pmt_test_1", TimelinePaymentParams::new()).await.unwrap();
 
-    let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 6, "the confirm is retried once");
-    assert!(requests.iter().all(|r| r.headers["authorization"] == "Bearer pk_test_mock"));
+    let sent = requests(&server).await;
+    assert_eq!(sent.len(), 6, "the confirm is retried once");
+    assert!(sent.iter().all(|r| r.headers["authorization"] == "Bearer pk_test_mock"));
+    assert!(sent.iter().all(|r| r.headers["hsrcpay-version"] == "2026-12-19"));
 }
 
 #[tokio::test]
 async fn a_newer_api_does_not_break_reading() {
     let server = MockServer::start().await;
-    let mut newer = expanded_payment();
+    let mut newer = payment();
     newer["status"] = json!("ON_HOLD");
-    newer["currency"] = json!("JPY");
+    newer["currency"] = json!("XAU");
     newer["routing_origin"] = json!("COPILOT");
-    newer["preferences"]["capture"] = json!("deferred");
     newer["preferences"]["fraudScreen"] = json!(true);
     newer["next_action"] = json!({ "type": "bank_app", "deeplink": "bank://pay" });
     newer["a_new_field"] = json!({ "nested": true });
     Mock::given(method("GET")).respond_with(ok(newer)).mount(&server).await;
 
-    let payment = client(&server).payments().retrieve("pmt_test_1").await.unwrap();
+    let payment = client(&server).payments().retrieve("pmt_test_1", RetrievePaymentParams::new()).await.unwrap();
     assert_eq!(payment.status, PaymentStatus::Unknown("ON_HOLD".into()));
-    assert_eq!(payment.currency.as_str(), "JPY");
-    assert_eq!(payment.routing_origin, Some(RoutingOrigin::Unknown("COPILOT".into())));
-    assert_eq!(payment.preferences.capture, Some(CaptureMethod::Unknown("deferred".into())));
-    assert_eq!(payment.next_action.unwrap().kind(), "bank_app");
+    assert_eq!(payment.currency.as_str(), "XAU");
+    assert_eq!(payment.routing_origin, Some(PaymentRoutingOrigin::Unknown("COPILOT".into())));
+    assert_eq!(payment.preferences["fraudScreen"], true);
+    assert_eq!(payment.next_action, Some(PaymentNextAction::Unknown));
+}
+
+#[test]
+fn card_debug_hides_the_number_and_the_cvv() {
+    let card =
+        ConfirmPaymentParamsPaymentMethod1Data1::new("Ada Lovelace", "4242424242424242", "12", "2030").cvv("123");
+    let text = format!("{card:?}");
+    assert!(text.contains("Ada Lovelace"), "{text}");
+    assert!(!text.contains("4242424242424242") && !text.contains("\"123\""), "{text}");
+    assert!(text.contains("[redacted]"), "{text}");
 }

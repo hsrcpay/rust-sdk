@@ -1,13 +1,14 @@
 use hsrcpay::Currency;
 use hsrcpay::customer_credits::{
-    AdjustCustomerCredit, ApplyCustomerCredit, CustomerCreditReason, CustomerCreditTransactionType,
-    IssueCustomerCredit, ListCreditBalances, ListCreditTransactions,
+    AdjustCustomerCreditParams, ApplyCustomerCreditParams, CustomerCreditBalanceParams,
+    CustomerCreditTransactionReason, IssueCustomerCreditParams, ListCustomerCreditTransactionsParams,
+    ListCustomerCreditTransactionsParamsType,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-use crate::common::{body, client, ok, only_request, page, query};
+use crate::common::{assert_generated_idempotency_key, body, client, ok, only_request, page, pairs, query};
 
 fn balance() -> Value {
     json!({
@@ -46,14 +47,15 @@ async fn balance_reads_every_currency() {
         .mount(&server)
         .await;
 
-    let balances = client(&server).customers().credits().balance("cus_test_1").await.unwrap();
-    assert_eq!(balances[0].amount, 5000);
+    let balances =
+        client(&server).customers().credits().balance("cus_test_1", CustomerCreditBalanceParams::new()).await.unwrap();
+    assert_eq!(balances[0].amount, "5000");
     assert_eq!(balances[0].currency, Currency::Try);
     assert!(query(&only_request(&server).await).is_empty());
 }
 
 #[tokio::test]
-async fn balance_with_sends_the_currency() {
+async fn balance_sends_the_currency() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/customers/cus_test_1/credits/balance"))
@@ -61,13 +63,9 @@ async fn balance_with_sends_the_currency() {
         .mount(&server)
         .await;
 
-    client(&server)
-        .customers()
-        .credits()
-        .balance_with("cus_test_1", ListCreditBalances::new().currency(Currency::Try))
-        .await
-        .unwrap();
-    assert_eq!(query(&only_request(&server).await), [("currency".to_owned(), "TRY".to_owned())]);
+    let params = CustomerCreditBalanceParams::new().currency(Currency::Try);
+    client(&server).customers().credits().balance("cus_test_1", params).await.unwrap();
+    assert_eq!(query(&only_request(&server).await), pairs(&[("currency", "TRY")]));
 }
 
 #[tokio::test]
@@ -79,17 +77,14 @@ async fn transactions_send_the_filters() {
         .mount(&server)
         .await;
 
-    let params =
-        ListCreditTransactions::new().currency(Currency::Try).r#type(CustomerCreditTransactionType::Apply).page(2u32);
+    let params = ListCustomerCreditTransactionsParams::new()
+        .currency(Currency::Try)
+        .r#type(ListCustomerCreditTransactionsParamsType::Apply);
     let transactions = client(&server).customers().credits().transactions("cus_test_1", params).await.unwrap();
-    let transaction = &transactions.data[0];
-    assert_eq!(transaction.amount, -2000);
-    assert_eq!(transaction.r#type, CustomerCreditTransactionType::Apply);
-    assert_eq!(transaction.reason, None);
-    assert_eq!(transaction.invoice_id.as_deref(), Some("inv_test_1"));
+    assert_eq!(transactions.data[0].r#type, ListCustomerCreditTransactionsParamsType::Apply);
+    assert_eq!(transactions.data[0].invoice_id.as_deref(), Some("inv_test_1"));
 
-    let expected = [("currency", "TRY"), ("page", "2"), ("type", "APPLY")];
-    assert_eq!(query(&only_request(&server).await), expected.map(|(key, value)| (key.to_owned(), value.to_owned())));
+    assert_eq!(query(&only_request(&server).await), pairs(&[("currency", "TRY"), ("type", "APPLY")]));
 }
 
 #[tokio::test]
@@ -110,13 +105,16 @@ async fn issue_sends_the_credit() {
 
     let mut metadata = hsrcpay::Metadata::new();
     metadata.insert("ticket".into(), json!("SUP-311"));
-    let params = IssueCustomerCredit::new(Currency::Try, 5000, CustomerCreditReason::Manual).metadata(metadata);
+    let params =
+        IssueCustomerCreditParams::new(Currency::Try, 5000, CustomerCreditTransactionReason::Manual).metadata(metadata);
     let transaction = client(&server).customers().credits().issue("cus_test_1", params).await.unwrap();
-    assert_eq!(transaction.amount, 5000);
-    assert_eq!(transaction.reason, Some(CustomerCreditReason::Manual));
+    assert_eq!(transaction.amount, "5000");
+    assert_eq!(transaction.reason, Some(CustomerCreditTransactionReason::Manual));
 
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(
-        body(&only_request(&server).await),
+        body(&request),
         json!({ "currency": "TRY", "amount": 5000, "reason": "MANUAL", "metadata": { "ticket": "SUP-311" } })
     );
 }
@@ -133,12 +131,14 @@ async fn apply_sends_the_invoice() {
     let transaction = client(&server)
         .customers()
         .credits()
-        .apply("cus_test_1", ApplyCustomerCredit::new("inv_test_1").max_amount(2000))
+        .apply("cus_test_1", ApplyCustomerCreditParams::new("inv_test_1").max_amount(2000))
         .await
         .unwrap();
-    assert_eq!(transaction.amount, -2000);
+    assert_eq!(transaction.amount, "-2000");
 
-    assert_eq!(body(&only_request(&server).await), json!({ "invoice_id": "inv_test_1", "max_amount": 2000 }));
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert_eq!(body(&request), json!({ "invoice_id": "inv_test_1", "max_amount": 2000 }));
 }
 
 #[tokio::test]
@@ -157,13 +157,15 @@ async fn adjust_sends_a_signed_amount() {
     let transaction = client(&server)
         .customers()
         .credits()
-        .adjust("cus_test_1", AdjustCustomerCredit::new(Currency::Try, -500))
+        .adjust("cus_test_1", AdjustCustomerCreditParams::new(Currency::Try, -500))
         .await
         .unwrap();
-    assert_eq!(transaction.amount, -500);
-    assert_eq!(transaction.r#type, CustomerCreditTransactionType::Adjust);
+    assert_eq!(transaction.amount, "-500");
+    assert_eq!(transaction.r#type, ListCustomerCreditTransactionsParamsType::Adjust);
 
-    assert_eq!(body(&only_request(&server).await), json!({ "currency": "TRY", "amount": -500 }));
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert_eq!(body(&request), json!({ "currency": "TRY", "amount": -500 }));
 }
 
 #[tokio::test]
@@ -171,15 +173,16 @@ async fn a_newer_api_does_not_break_reading() {
     let server = MockServer::start().await;
     let mut newer = transaction();
     newer["type"] = json!("EXPIRE");
-    newer["reason"] = json!("GOODWILL");
-    newer["amount"] = json!(-2000);
-    newer["a_new_field"] = json!({ "nested": true });
+    newer["reason"] = json!("EXPIRY");
+    newer["a_new_field"] = json!(1);
     Mock::given(method("GET")).respond_with(page(vec![newer])).mount(&server).await;
 
-    let transactions =
-        client(&server).customers().credits().transactions("cus_test_1", ListCreditTransactions::new()).await.unwrap();
-    let transaction = &transactions.data[0];
-    assert_eq!(transaction.r#type, CustomerCreditTransactionType::Unknown("EXPIRE".into()));
-    assert_eq!(transaction.reason, Some(CustomerCreditReason::Unknown("GOODWILL".into())));
-    assert_eq!(transaction.amount, -2000);
+    let transactions = client(&server)
+        .customers()
+        .credits()
+        .transactions("cus_test_1", ListCustomerCreditTransactionsParams::new())
+        .await
+        .unwrap();
+    assert_eq!(transactions.data[0].r#type, ListCustomerCreditTransactionsParamsType::Unknown("EXPIRE".into()));
+    assert_eq!(transactions.data[0].reason, Some(CustomerCreditTransactionReason::Unknown("EXPIRY".into())));
 }

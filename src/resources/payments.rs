@@ -1339,7 +1339,7 @@ impl ConfirmPaymentParamsPaymentMethod1 {
 }
 
 /// Card schema
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct ConfirmPaymentParamsPaymentMethod1Data1 {
     pub name: String,
@@ -1348,6 +1348,18 @@ pub struct ConfirmPaymentParamsPaymentMethod1Data1 {
     pub year: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cvv: Option<String>,
+}
+
+impl std::fmt::Debug for ConfirmPaymentParamsPaymentMethod1Data1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfirmPaymentParamsPaymentMethod1Data1")
+            .field("name", &self.name)
+            .field("pan", &"[redacted]")
+            .field("month", &self.month)
+            .field("year", &self.year)
+            .field("cvv", &"[redacted]")
+            .finish()
+    }
 }
 
 impl ConfirmPaymentParamsPaymentMethod1Data1 {
@@ -1845,7 +1857,7 @@ pub enum PaymentNextAction {
 pub enum ListPaymentsParamsStatus {
     /// A `String` value.
     String(String),
-    /// A `Vec<String>` value.
+    /// A `List` value.
     List(Vec<String>),
 }
 

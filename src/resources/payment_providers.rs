@@ -103,7 +103,7 @@ pub struct PaymentProvider {
 }
 
 /// `PaymentProviderCredentialsField`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PaymentProviderCredentialsField {
     pub key: String,
@@ -116,6 +116,19 @@ pub struct PaymentProviderCredentialsField {
     pub placeholder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
+}
+impl std::fmt::Debug for PaymentProviderCredentialsField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PaymentProviderCredentialsField")
+            .field("key", &self.key)
+            .field("label", &self.label)
+            .field("secret", &"[redacted]")
+            .field("required", &self.required)
+            .field("help_text", &self.help_text)
+            .field("placeholder", &self.placeholder)
+            .field("order", &self.order)
+            .finish()
+    }
 }
 
 /// `ListPaymentProvidersParams`.
@@ -217,8 +230,10 @@ impl ListPaymentProvidersParams {
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum PaymentProviderCountries {
-    /// A `String` value.
+    /// A `Variant` value.
     Variant(String),
-    /// A `Vec<String>` value.
+    /// A `List` value.
     List(Vec<String>),
+    /// A shape this version of the SDK does not know yet.
+    Unknown(serde_json::Value),
 }

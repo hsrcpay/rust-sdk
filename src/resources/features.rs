@@ -376,8 +376,8 @@ impl ArchiveFeatureParams {
 pub enum CreateFeatureParamsAllowedValues {
     /// A `String` value.
     String(String),
-    /// A `f64` value.
+    /// A `Number` value.
     Number(f64),
-    /// A `bool` value.
+    /// A `Bool` value.
     Bool(bool),
 }

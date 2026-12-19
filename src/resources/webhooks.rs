@@ -104,7 +104,7 @@ impl<'a> WebhookDeliveries<'a> {
 }
 
 /// `Webhook`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Webhook {
     pub object: String,
@@ -120,6 +120,21 @@ pub struct Webhook {
     /// Only on the list with `include_stats=true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<WebhookStats>,
+}
+impl std::fmt::Debug for Webhook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Webhook")
+            .field("object", &self.object)
+            .field("id", &self.id)
+            .field("account_id", &self.account_id)
+            .field("endpoint", &self.endpoint)
+            .field("enabled_events", &self.enabled_events)
+            .field("secret", &"[redacted]")
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .field("stats", &self.stats)
+            .finish()
+    }
 }
 
 /// Only on the list with `include_stats=true`.
@@ -187,7 +202,7 @@ impl CreateWebhookParams {
 }
 
 /// `UpdateWebhookParams`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Clone, Default, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct UpdateWebhookParams {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,6 +212,16 @@ pub struct UpdateWebhookParams {
     /// Rotate by setting a new secret string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secret: Option<String>,
+}
+
+impl std::fmt::Debug for UpdateWebhookParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateWebhookParams")
+            .field("endpoint", &self.endpoint)
+            .field("enabled_events", &self.enabled_events)
+            .field("secret", &"[redacted]")
+            .finish()
+    }
 }
 
 impl UpdateWebhookParams {
@@ -225,11 +250,16 @@ impl UpdateWebhookParams {
 }
 
 /// `WebhookSecret`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct WebhookSecret {
     pub webhook_id: String,
     pub secret: String,
+}
+impl std::fmt::Debug for WebhookSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebhookSecret").field("webhook_id", &self.webhook_id).field("secret", &"[redacted]").finish()
+    }
 }
 
 /// `WebhookDelivery`.

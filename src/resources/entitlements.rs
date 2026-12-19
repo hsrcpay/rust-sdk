@@ -371,7 +371,7 @@ pub struct ResolvedEntitlementEffectiveMetered {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overage_price_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub warn_at: Option<String>,
+    pub warn_at: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_unit: Option<bool>,
 }
@@ -540,7 +540,7 @@ pub struct CreateEntitlementGrantParamsValueMetered {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overage_price_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub warn_at: Option<String>,
+    pub warn_at: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub per_unit: Option<bool>,
 }
@@ -569,7 +569,7 @@ impl CreateEntitlementGrantParamsValueMetered {
     }
 
     /// Sets `warn_at`.
-    pub fn warn_at(mut self, value: impl Into<String>) -> Self {
+    pub fn warn_at(mut self, value: impl Into<Vec<String>>) -> Self {
         self.warn_at = Some(value.into());
         self
     }
@@ -1018,10 +1018,12 @@ pub enum ResolvedEntitlementEffective {
 pub enum ResolvedEntitlementFeatureAllowedValues {
     /// A `String` value.
     String(String),
-    /// A `f64` value.
+    /// A `Number` value.
     Number(f64),
-    /// A `bool` value.
+    /// A `Bool` value.
     Bool(bool),
+    /// A shape this version of the SDK does not know yet.
+    Unknown(serde_json::Value),
 }
 
 /// One of several shapes.
@@ -1031,12 +1033,14 @@ pub enum ResolvedEntitlementFeatureAllowedValues {
 pub enum ResolvedEntitlementEffectiveConfigValue {
     /// A `String` value.
     String(String),
-    /// A `f64` value.
+    /// A `Number` value.
     Number(f64),
-    /// A `bool` value.
+    /// A `Bool` value.
     Bool(bool),
-    /// A `Vec<String>` value.
+    /// A `List` value.
     List(Vec<String>),
+    /// A shape this version of the SDK does not know yet.
+    Unknown(serde_json::Value),
 }
 
 /// One of several shapes.
@@ -1044,10 +1048,12 @@ pub enum ResolvedEntitlementEffectiveConfigValue {
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum ResolvedEntitlementEffectiveCapacityLimit {
-    /// A `i64` value.
+    /// A `Integer` value.
     Integer(i64),
-    /// A `String` value.
+    /// A `Variant` value.
     Variant(String),
+    /// A shape this version of the SDK does not know yet.
+    Unknown(serde_json::Value),
 }
 
 /// One of several shapes.
@@ -1055,10 +1061,10 @@ pub enum ResolvedEntitlementEffectiveCapacityLimit {
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum ResolvedEntitlementEffectiveMeteredLimit {
-    /// A `String` value.
+    /// A `Variant` value.
     Variant(String),
-    /// A `String` value.
-    String(String),
+    /// A shape this version of the SDK does not know yet.
+    Unknown(serde_json::Value),
 }
 
 /// One of several shapes.
@@ -1068,11 +1074,11 @@ pub enum ResolvedEntitlementEffectiveMeteredLimit {
 pub enum CreateEntitlementGrantParamsValueConfigValue {
     /// A `String` value.
     String(String),
-    /// A `f64` value.
+    /// A `Number` value.
     Number(f64),
-    /// A `bool` value.
+    /// A `Bool` value.
     Bool(bool),
-    /// A `Vec<String>` value.
+    /// A `List` value.
     List(Vec<String>),
 }
 
@@ -1081,9 +1087,9 @@ pub enum CreateEntitlementGrantParamsValueConfigValue {
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum CreateEntitlementGrantParamsValueCapacityLimit {
-    /// A `i64` value.
+    /// A `Integer` value.
     Integer(i64),
-    /// A `String` value.
+    /// A `Variant` value.
     Variant(String),
 }
 
@@ -1092,10 +1098,8 @@ pub enum CreateEntitlementGrantParamsValueCapacityLimit {
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum CreateEntitlementGrantParamsValueMeteredLimit {
-    /// A `String` value.
+    /// A `Variant` value.
     Variant(String),
-    /// A `String` value.
-    String(String),
 }
 
 /// One of several shapes.
@@ -1128,8 +1132,10 @@ pub enum CreateEntitlementGrantParamsValue {
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum EntitlementCheckResultUsage {
-    /// A `f64` value.
+    /// A `Number` value.
     Number(f64),
     /// A `String` value.
     String(String),
+    /// A shape this version of the SDK does not know yet.
+    Unknown(serde_json::Value),
 }

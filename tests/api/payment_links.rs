@@ -1,14 +1,19 @@
 use hsrcpay::Currency;
-use hsrcpay::checkout_sessions::{AfterCompletionType, AmountMode, CustomFieldType};
+use hsrcpay::checkout_sessions::{
+    CheckoutSessionAfterCompletionType, CheckoutSessionAmountMode, CheckoutSessionCustomFieldsSchemaType,
+};
 use hsrcpay::payment_links::{
-    CreatePaymentLink, ListPaymentLinks, OpenPaymentLink, PaymentLinkStatus, UpdatePaymentLink,
+    CreatePaymentLinkParams, ListPaymentLinksParams, OpenPaymentLinkParams, PaymentLinkStatus, UpdatePaymentLinkParams,
+    UpdatePaymentLinkParamsStatus,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
 use crate::checkout_sessions::checkout_session;
-use crate::common::{body, client, created, ok, only_request, page, query};
+use crate::common::{
+    assert_generated_idempotency_key, body, client, created, idempotency_key, ok, only_request, page, pairs, query,
+};
 
 fn payment_link() -> Value {
     json!({
@@ -60,12 +65,8 @@ fn payment_link() -> Value {
     })
 }
 
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
-}
-
 #[tokio::test]
-async fn create_sends_amounts_as_strings() {
+async fn create_sends_the_body_and_the_account_in_the_query() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/payment-links"))
@@ -73,21 +74,23 @@ async fn create_sends_amounts_as_strings() {
         .mount(&server)
         .await;
 
-    let params = CreatePaymentLink::new("Donation", Currency::Try, AmountMode::CustomerInput)
+    let params = CreatePaymentLinkParams::new("Donation", Currency::Try, CheckoutSessionAmountMode::CustomerInput)
         .account_id("ac_test_1")
-        .customer_input_min(1000i64)
-        .customer_input_max(500000i64)
-        .customer_input_preset(5000i64)
+        .customer_input_min("1000")
+        .customer_input_max("500000")
+        .customer_input_preset("5000")
         .collect_phone(true)
-        .after_completion_type(AfterCompletionType::Redirect)
-        .after_completion_url("https://example.com/thanks");
+        .after_completion_type(CheckoutSessionAfterCompletionType::Redirect)
+        .after_completion_url("https://example.com/thanks")
+        .expires_at(None);
     let link = client(&server).payment_links().create(params).await.unwrap();
-    assert_eq!(link.customer_input_max, Some(500000));
+    assert_eq!(link.customer_input_max, Some(500000.0));
     assert_eq!(link.fixed_amount, None);
-    assert_eq!(link.custom_fields.unwrap()[0].r#type, CustomFieldType::Text);
-    assert_eq!(link.line_items.unwrap()[0].unit_amount, 5000);
+    assert_eq!(link.custom_fields.unwrap()[0].r#type, CheckoutSessionCustomFieldsSchemaType::Text);
+    assert_eq!(link.line_items.unwrap()[0].unit_amount, 5000.0);
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1")]));
     assert_eq!(
         body(&request),
@@ -101,6 +104,7 @@ async fn create_sends_amounts_as_strings() {
             "collect_phone": true,
             "after_completion_type": "REDIRECT",
             "after_completion_url": "https://example.com/thanks",
+            "expires_at": null,
         })
     );
 }
@@ -116,12 +120,13 @@ async fn retrieve_reads_one_link() {
 
     let link = client(&server).payment_links().retrieve("plink_test_1").await.unwrap();
     assert_eq!(link.status, PaymentLinkStatus::Active);
-    assert_eq!(link.amount_mode, AmountMode::CustomerInput);
-    assert_eq!(link.expires_at, None);
+    assert_eq!(link.amount_mode, CheckoutSessionAmountMode::CustomerInput);
+    assert_eq!(link.after_completion_url.as_deref(), Some("https://example.com/thanks"));
+    assert!(link.collect_phone);
 }
 
 #[tokio::test]
-async fn list_sends_the_filters() {
+async fn list_sends_the_account() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/payment-links"))
@@ -129,32 +134,30 @@ async fn list_sends_the_filters() {
         .mount(&server)
         .await;
 
-    let links = client(&server)
-        .payment_links()
-        .list(ListPaymentLinks::new().account_id("ac_test_1").limit(5u32))
-        .await
-        .unwrap();
-    assert_eq!(links.data[0].name, "Donation");
-    let request = only_request(&server).await;
-    assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1"), ("limit", "5")]));
+    let links =
+        client(&server).payment_links().list(ListPaymentLinksParams::new().account_id("ac_test_1")).await.unwrap();
+    assert_eq!(links.data[0].id, "plink_test_1");
+    assert_eq!(query(&only_request(&server).await), pairs(&[("account_id", "ac_test_1")]));
 }
 
 #[tokio::test]
-async fn update_sends_the_patch() {
+async fn update_sends_a_patch_with_values_and_nulls() {
     let server = MockServer::start().await;
-    let mut inactive = payment_link();
-    inactive["status"] = json!("INACTIVE");
     Mock::given(method("PATCH"))
         .and(path("/v1/payment-links/plink_test_1"))
-        .respond_with(ok(inactive))
+        .respond_with(ok(payment_link()))
         .mount(&server)
         .await;
 
-    let params = UpdatePaymentLink::new().status(PaymentLinkStatus::Inactive).fixed_amount(29900i64).expires_at(None);
-    let link = client(&server).payment_links().update("plink_test_1", params).await.unwrap();
-    assert_eq!(link.status, PaymentLinkStatus::Inactive);
+    let params = UpdatePaymentLinkParams::new()
+        .status(UpdatePaymentLinkParamsStatus::Inactive)
+        .fixed_amount("2500")
+        .after_completion_url(None);
+    client(&server).payment_links().update("plink_test_1", params).await.unwrap();
+
     let request = only_request(&server).await;
-    assert_eq!(body(&request), json!({ "status": "INACTIVE", "fixed_amount": "29900", "expires_at": null }));
+    assert_eq!(idempotency_key(&request), None);
+    assert_eq!(body(&request), json!({ "status": "INACTIVE", "fixed_amount": "2500", "after_completion_url": null }));
 }
 
 #[tokio::test]
@@ -171,6 +174,7 @@ async fn archive_posts_without_a_body() {
     let link = client(&server).payment_links().archive("plink_test_1").await.unwrap();
     assert_eq!(link.status, PaymentLinkStatus::Archived);
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert!(request.body.is_empty());
 }
 
@@ -188,12 +192,13 @@ async fn open_returns_the_session_and_the_redirect() {
 
     let opened = client(&server)
         .payment_links()
-        .open("plink_test_1", OpenPaymentLink::new().checkout_base_url("https://checkout.example.com"))
+        .open("plink_test_1", OpenPaymentLinkParams::new().checkout_base_url("https://checkout.example.com"))
         .await
         .unwrap();
     assert_eq!(opened.checkout_session.token, "cst_test_abc");
     assert!(opened.redirect_url.contains("cst_test_abc"));
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(body(&request), json!({ "checkout_base_url": "https://checkout.example.com" }));
 }
 
@@ -208,7 +213,7 @@ async fn open_without_params_sends_an_empty_object() {
         .mount(&server)
         .await;
 
-    client(&server).payment_links().open("plink_test_1", OpenPaymentLink::new()).await.unwrap();
+    client(&server).payment_links().open("plink_test_1", OpenPaymentLinkParams::new()).await.unwrap();
     let request = only_request(&server).await;
     assert_eq!(body(&request), json!({}));
 }
@@ -243,8 +248,8 @@ async fn stats_reads_string_amounts() {
     let stats = client(&server).payment_links().stats("plink_test_1").await.unwrap();
     assert_eq!(stats.successful_payments, 3);
     assert_eq!(stats.success_rate, 0.75);
-    assert_eq!(stats.revenue_by_currency[0].amount_minor, 89700);
-    assert_eq!(stats.recent_payments[0].amount_minor, 29900);
+    assert_eq!(stats.revenue_by_currency[0].amount_minor, "89700");
+    assert_eq!(stats.recent_payments[0].amount_minor, "29900");
     assert_eq!(stats.recent_payments[0].customer_label, None);
 }
 
@@ -254,7 +259,7 @@ async fn a_newer_api_does_not_break_reading() {
     let mut newer = payment_link();
     newer["status"] = json!("PAUSED");
     newer["amount_mode"] = json!("TIERED");
-    newer["currency"] = json!("JPY");
+    newer["currency"] = json!("XAU");
     newer["a_new_field"] = json!([]);
     newer["custom_fields"][0]["type"] = json!("DATE");
     Mock::given(method("GET")).respond_with(ok(newer)).mount(&server).await;
@@ -262,5 +267,6 @@ async fn a_newer_api_does_not_break_reading() {
     let link = client(&server).payment_links().retrieve("plink_test_1").await.unwrap();
     assert_eq!(link.status, PaymentLinkStatus::Unknown("PAUSED".into()));
     assert_eq!(link.amount_mode.as_str(), "TIERED");
+    assert_eq!(link.currency.as_str(), "XAU");
     assert_eq!(link.custom_fields.unwrap()[0].r#type.as_str(), "DATE");
 }

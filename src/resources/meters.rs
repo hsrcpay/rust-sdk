@@ -99,8 +99,8 @@ impl<'a> MeterEvents<'a> {
     /// Accepts one event or up to 500 in `events`. Each event is stored as received and queued for processing. Results are per item: `accepted`, `duplicate` (same `identifier` already stored) or `invalid` (not stored).
     ///
     /// `POST /v1/billing/meter-events`
-    pub fn ingest(&self, params: IngestMeterEventsParams) -> Call<Vec<MeterEventIngestItem>> {
-        Call::data(self.http, Request::post(&["v1", "billing", "meter-events"]).query(&params).idempotent())
+    pub fn ingest(&self, body: IngestBody, params: IngestMeterEventsParams) -> Call<Vec<MeterEventIngestItem>> {
+        Call::data(self.http, Request::post(&["v1", "billing", "meter-events"]).query(&params).json(&body).idempotent())
     }
 }
 
@@ -445,14 +445,14 @@ pub struct MeterEventSummary {
     pub value: String,
 }
 
-/// `IngestMeterEventsParams1`.
+/// `MeterEventBatch`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
-pub struct IngestMeterEventsParams1 {
+pub struct MeterEventBatch {
     pub events: Vec<serde_json::Value>,
 }
 
-impl IngestMeterEventsParams1 {
+impl MeterEventBatch {
     /// Starts from the required fields, with every optional field unset.
     pub fn new(events: impl Into<Vec<serde_json::Value>>) -> Self {
         Self { events: events.into() }
@@ -498,4 +498,15 @@ pub struct MeterEventIngestItem {
 pub struct MeterEventIngestItemError {
     pub code: String,
     pub message: String,
+}
+
+/// One of several shapes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum IngestBody {
+    /// A `MeterEventBatch` value.
+    MeterEventBatch(MeterEventBatch),
+    /// A `Map` value.
+    Map(std::collections::BTreeMap<String, serde_json::Value>),
 }

@@ -36,7 +36,7 @@ impl<'a> PaymentMethods<'a> {
         Call::data(self.http, Request::get(&["v1", "payment-methods", payment_method_id]))
     }
 
-    /// Creates a wallet payment method such as Cash App Pay (wallet:cash_app_pay) or a crypto payment method (crypto:<asset>@<network>) with optional payer and refund addresses.
+    /// Creates a wallet payment method such as Cash App Pay (wallet:cash_app_pay) or a crypto payment method (crypto:\<asset>@\<network>) with optional payer and refund addresses.
     ///
     /// `POST /v1/payment-methods`
     pub fn create(&self, params: CreatePaymentMethodParams) -> Call<PaymentMethod> {

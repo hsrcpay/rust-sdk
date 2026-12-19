@@ -269,4 +269,6 @@ pub enum TransactionPaymentMethodDetails {
     TransactionPaymentMethodDetails4(TransactionPaymentMethodDetails4),
     /// A `TransactionPaymentMethodDetails5` value.
     TransactionPaymentMethodDetails5(TransactionPaymentMethodDetails5),
+    /// A shape this version of the SDK does not know yet.
+    Unknown(serde_json::Value),
 }

@@ -1,13 +1,14 @@
+use hsrcpay::ErrorKind;
 use hsrcpay::account::{
-    AccountCountry, AccountTimezone, ActivityActorType, ActivityCategory, ActivityOutcome, ListAccountActivity,
-    ListSettingsAudit, SettingsAuditAction, SettingsAuditActorType, SettingsMode, UpdateAccount, UpdateAccountSettings,
+    AccountAuditLogAction, AccountAuditLogActorType, AccountCountry, AccountSettingsMode, ListAccountActivityParams,
+    ListAccountActivityParamsActorType, ListSettingsAuditParams, UpdateAccountParams, UpdateAccountParamsTimezone,
+    UpdateAccountSettingsParams,
 };
-use hsrcpay::{Currency, ErrorKind};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::common::{body, client, failure, ok, only_request, query};
+use crate::common::{body, client, failure, idempotency_key, ok, only_request, pairs, query, requests};
 
 fn account() -> Value {
     json!({
@@ -16,7 +17,7 @@ fn account() -> Value {
         "workspace_id": null,
         "name": "Acme",
         "country": "TR",
-        "currency": "TRY",
+        "platform_billing_currency": "TRY",
         "timezone": "Europe/Istanbul",
         "prod_account_id": "ac_live_1",
         "deleted": false,
@@ -39,7 +40,7 @@ fn settings() -> Value {
             "value": 600,
             "default": 300,
             "is_overridden": true,
-            "schema": { "min": 60, "max": 3600, "step": 60, "unit": "seconds" },
+            "schema": { "min": 60, "max": 3600, "step": 60, "unit": "seconds", "options": null },
             "ceiling": null,
             "sensitive": true,
             "updated_at": "2026-06-13T09:10:40.232Z",
@@ -53,7 +54,7 @@ fn settings() -> Value {
             "value": "TRY",
             "default": "TRY",
             "is_overridden": false,
-            "schema": { "options": ["TRY", "USD"] },
+            "schema": { "min": null, "max": null, "step": null, "unit": null, "options": ["TRY", "USD"] },
             "ceiling": null,
             "sensitive": false,
             "updated_at": null,
@@ -91,18 +92,7 @@ fn activity_event() -> Value {
         "outcome": "SUCCESS",
         "severity": "INFO",
         "description": "Payment link created",
-        "actor": { "type": "API_KEY", "id": "ski_1", "label": "sk_test_***" },
-        "resource": { "type": "payment_link", "id": "pl_1", "label": null },
-        "target": null,
-        "permission": "payment:link:create",
-        "reason": null,
-        "changes": [{ "path": "name", "before": null, "after": "Link" }],
-        "request_id": "req_1",
     })
-}
-
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
 }
 
 #[tokio::test]
@@ -112,7 +102,8 @@ async fn retrieve_reads_the_account() {
 
     let account = client(&server).account().retrieve("ac_test_1").await.unwrap();
     assert_eq!(account.country, AccountCountry::Tr);
-    assert_eq!(account.currency, Currency::Try);
+    assert_eq!(account.platform_billing_currency, "TRY");
+    assert_eq!(account.timezone, "Europe/Istanbul");
     assert_eq!(account.workspace_id, None);
     assert_eq!(account.prod_account_id.as_deref(), Some("ac_live_1"));
     assert_eq!(account.metadata["tier"], "gold");
@@ -125,10 +116,14 @@ async fn update_sends_a_put_with_the_fields() {
 
     let mut metadata = hsrcpay::Metadata::new();
     metadata.insert("tier".into(), json!("gold"));
-    let params = UpdateAccount::new().name("Acme").timezone(AccountTimezone::AmericaNewYork).metadata(metadata);
+    let params = UpdateAccountParams::new()
+        .name("Acme")
+        .timezone(UpdateAccountParamsTimezone::AmericaNewYork)
+        .metadata(metadata);
     client(&server).account().update("ac_test_1", params).await.unwrap();
 
     let request = only_request(&server).await;
+    assert_eq!(idempotency_key(&request), None);
     assert_eq!(
         body(&request),
         json!({ "name": "Acme", "timezone": "America/New_York", "metadata": { "tier": "gold" } })
@@ -136,7 +131,7 @@ async fn update_sends_a_put_with_the_fields() {
 }
 
 #[tokio::test]
-async fn delete_sends_a_delete_and_reads_the_result() {
+async fn delete_sends_a_delete() {
     let server = MockServer::start().await;
     Mock::given(method("DELETE"))
         .and(path("/v1/accounts/ac_test_1"))
@@ -144,8 +139,7 @@ async fn delete_sends_a_delete_and_reads_the_result() {
         .mount(&server)
         .await;
 
-    let result = client(&server).account().delete("ac_test_1").await.unwrap();
-    assert!(result.success);
+    client(&server).account().delete("ac_test_1").await.unwrap();
     let request = only_request(&server).await;
     assert!(request.body.is_empty());
 }
@@ -155,13 +149,14 @@ async fn delete_of_a_live_account_is_a_permission_error() {
     let server = MockServer::start().await;
     Mock::given(method("DELETE"))
         .and(path("/v1/accounts/ac_live_1"))
-        .respond_with(failure(403, "Live accounts cannot be deleted", None))
+        .respond_with(failure(403, "permission_error", "live_account", "Live accounts cannot be deleted"))
         .mount(&server)
         .await;
 
     let error = client(&server).account().delete("ac_live_1").await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Permission);
     assert_eq!(error.status(), Some(403));
+    assert_eq!(error.request_id(), Some("req_test_1"));
 }
 
 #[tokio::test]
@@ -174,18 +169,19 @@ async fn settings_retrieve_reads_every_setting() {
         .await;
 
     let settings = client(&server).account().settings().retrieve("ac_test_1").await.unwrap();
-    assert_eq!(settings.mode, SettingsMode::Sandbox);
+    assert_eq!(settings.mode, AccountSettingsMode::Sandbox);
     assert_eq!(settings.settings.len(), 2);
     let ttl = &settings.settings[0];
     assert!(ttl.sensitive);
     assert_eq!(ttl.value, json!(600));
-    assert_eq!(ttl.schema.as_ref().unwrap().max, Some(3600.0));
+    assert_eq!(ttl.schema.max, Some(3600.0));
     assert_eq!(ttl.ceiling, None);
+    assert_eq!(settings.settings[1].schema.options.as_deref(), Some(&["TRY".to_owned(), "USD".to_owned()][..]));
     assert_eq!(settings.settings[1].updated_at, None);
 }
 
 #[tokio::test]
-async fn settings_update_sends_changes_and_expected() {
+async fn settings_update_sends_changes_and_expected_once() {
     let server = MockServer::start().await;
     Mock::given(method("PATCH"))
         .and(path("/v1/accounts/ac_test_1/settings"))
@@ -193,22 +189,34 @@ async fn settings_update_sends_changes_and_expected() {
         .mount(&server)
         .await;
 
-    let mut changes = serde_json::Map::new();
-    changes.insert("currencies.default".into(), json!("USD"));
-    changes.insert("payments.something".into(), Value::Null);
+    let mut changes = std::collections::BTreeMap::new();
+    changes.insert("currencies.default".to_owned(), json!("USD"));
+    changes.insert("payments.something".to_owned(), Value::Null);
     let mut expected = std::collections::BTreeMap::new();
-    expected.insert("currencies.default".to_owned(), None);
-    let params = UpdateAccountSettings::new(changes).expected(expected);
+    expected.insert("currencies.default".to_owned(), "2026-06-13T09:10:40.232Z".to_owned());
+    let params = UpdateAccountSettingsParams::new(changes).expected(expected);
     client(&server).account().settings().update("ac_test_1", params).await.unwrap();
 
     let request = only_request(&server).await;
+    assert_eq!(idempotency_key(&request), None);
     assert_eq!(
         body(&request),
         json!({
             "changes": { "currencies.default": "USD", "payments.something": null },
-            "expected": { "currencies.default": null },
+            "expected": { "currencies.default": "2026-06-13T09:10:40.232Z" },
         })
     );
+}
+
+#[tokio::test]
+async fn settings_update_is_not_retried() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH")).respond_with(ResponseTemplate::new(503)).mount(&server).await;
+
+    let params = UpdateAccountSettingsParams::new(std::collections::BTreeMap::new());
+    let error = client(&server).account().settings().update("ac_test_1", params).await.unwrap_err();
+    assert_eq!(error.status(), Some(503));
+    assert_eq!(requests(&server).await.len(), 1);
 }
 
 #[tokio::test]
@@ -220,18 +228,18 @@ async fn settings_audit_returns_a_plain_list() {
         .mount(&server)
         .await;
 
-    let params = ListSettingsAudit::new().key("currencies.default").limit(10u32).starting_after("aal_0");
+    let params = ListSettingsAuditParams::new().key("currencies.default").limit(10).starting_after("aal_0");
     let entries = client(&server).account().settings().audit("ac_test_1", params).await.unwrap();
-    assert_eq!(entries[0].action, SettingsAuditAction::Updated);
-    assert_eq!(entries[0].actor_type, SettingsAuditActorType::ApiKey);
+    assert_eq!(entries[0].action, AccountAuditLogAction::SettingsUpdated);
+    assert_eq!(entries[0].actor_type, AccountAuditLogActorType::ApiKey);
     assert_eq!(entries[0].after, json!("USD"));
 
     let request = only_request(&server).await;
-    assert_eq!(query(&request), pairs(&[("key", "currencies.default"), ("limit", "10"), ("starting_after", "aal_0"),]));
+    assert_eq!(query(&request), pairs(&[("key", "currencies.default"), ("limit", "10"), ("starting_after", "aal_0")]));
 }
 
 #[tokio::test]
-async fn activity_list_joins_the_actor_types() {
+async fn activity_list_sends_the_filters() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/accounts/ac_test_1/activity"))
@@ -239,26 +247,28 @@ async fn activity_list_joins_the_actor_types() {
         .mount(&server)
         .await;
 
-    let params = ListAccountActivity::new()
-        .actor_type(vec![ActivityActorType::ApiKey, ActivityActorType::PublishableKey])
+    let params = ListAccountActivityParams::new()
+        .actor_type(vec![
+            ListAccountActivityParamsActorType::ApiKey,
+            ListAccountActivityParamsActorType::PublishableKey,
+        ])
         .action("payment_link.create")
         .from("2026-01-01T00:00:00Z")
-        .limit(100u32);
+        .limit(100);
     let page = client(&server).account().activity().list("ac_test_1", params).await.unwrap();
     assert_eq!(page.next_cursor.as_deref(), Some("122"));
     let event = &page.entries[0];
-    assert_eq!(event.category, ActivityCategory::Change);
-    assert_eq!(event.outcome, ActivityOutcome::Success);
-    assert_eq!(event.actor.as_ref().unwrap().r#type, ActivityActorType::ApiKey);
-    assert_eq!(event.target, None);
-    assert_eq!(event.changes.as_ref().unwrap()[0].after, json!("Link"));
+    assert_eq!(event.category, "CHANGE");
+    assert_eq!(event.outcome, "SUCCESS");
+    assert_eq!(event.description, "Payment link created");
 
     let request = only_request(&server).await;
     assert_eq!(
         query(&request),
         pairs(&[
             ("action", "payment_link.create"),
-            ("actor_type", "API_KEY,PUBLISHABLE_KEY"),
+            ("actor_type", "API_KEY"),
+            ("actor_type", "PUBLISHABLE_KEY"),
             ("from", "2026-01-01T00:00:00Z"),
             ("limit", "100"),
         ])
@@ -275,9 +285,9 @@ async fn activity_retrieve_reads_one_event() {
         .await;
 
     let event = client(&server).account().activity().retrieve("ac_test_1", "123").await.unwrap();
+    assert_eq!(event.id, "123");
     assert_eq!(event.action, "payment_link.create");
-    assert_eq!(event.resource.unwrap().id.as_deref(), Some("pl_1"));
-    assert_eq!(event.request_id.as_deref(), Some("req_1"));
+    assert_eq!(event.severity, "INFO");
 }
 
 #[tokio::test]
@@ -285,7 +295,6 @@ async fn a_newer_api_does_not_break_reading() {
     let server = MockServer::start().await;
     let mut newer = activity_event();
     newer["category"] = json!("COMPLIANCE");
-    newer["actor"]["type"] = json!("ROBOT");
     newer["a_new_field"] = json!({ "nested": true });
     Mock::given(method("GET"))
         .and(path("/v1/accounts/ac_test_1/activity/123"))
@@ -298,8 +307,7 @@ async fn a_newer_api_does_not_break_reading() {
     Mock::given(method("GET")).and(path("/v1/accounts/ac_test_1")).respond_with(ok(newer_account)).mount(&server).await;
 
     let event = client(&server).account().activity().retrieve("ac_test_1", "123").await.unwrap();
-    assert_eq!(event.category, ActivityCategory::Unknown("COMPLIANCE".into()));
-    assert_eq!(event.actor.unwrap().r#type, ActivityActorType::Unknown("ROBOT".into()));
+    assert_eq!(event.category, "COMPLIANCE");
     let account = client(&server).account().retrieve("ac_test_1").await.unwrap();
     assert_eq!(account.country, AccountCountry::Unknown("DE".into()));
 }

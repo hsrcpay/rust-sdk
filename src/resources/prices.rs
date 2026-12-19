@@ -56,7 +56,7 @@ impl<'a> ProductPrices<'a> {
         Call::data(self.http, Request::put(&["v1", "products", product_id, "prices", price_id]).json(&params))
     }
 
-    /// Active <-> inactive, either -> archived (terminal). The default price must stay active.
+    /// Active \<-> inactive, either -> archived (terminal). The default price must stay active.
     ///
     /// `POST /v1/products/{id}/prices/{price_id}/status`
     pub fn update_status(

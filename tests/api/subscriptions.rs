@@ -1,20 +1,22 @@
 use hsrcpay::Currency;
-use hsrcpay::invoices::CollectionBehavior;
+use hsrcpay::customers::PendingInvoiceItemInvoiceResultCollectionBehavior as CollectionBehavior;
+use hsrcpay::payments::ListPaymentsParamsStatus;
 use hsrcpay::subscriptions::{
-    CancelSubscription, CancelSubscriptionChange, ChangeSubscription, CreateSubscription, DunningStatus,
-    ListSubscriptions, PaymentDeclineType, ProrationBehavior, SubscriptionChangePaymentBehavior,
-    SubscriptionChangeStatus, SubscriptionChangeTiming, SubscriptionChangeType, SubscriptionItemInput,
-    SubscriptionItemStatus, SubscriptionStatus, UpdateSubscription,
+    CancelSubscriptionChangeParams, CancelSubscriptionParams, CancelSubscriptionParamsCancel, CreateSubscriptionParams,
+    CreateSubscriptionParamsItem, ExtendTrialSubscriptionParams, ListSubscriptionsParams,
+    PreviewSubscriptionChangeParams, RetryPaymentSubscriptionParams, ScheduleSubscriptionChangeParams,
+    ScheduleSubscriptionChangeParamsTiming, SendReminderSubscriptionParams, StatsSubscriptionParams,
+    SubscriptionChangeChangeType, SubscriptionChangePaymentBehavior, SubscriptionChangeProrationBehavior,
+    SubscriptionChangeStatus, SubscriptionDunningStateLastDeclineType, SubscriptionDunningStateStatus,
+    SubscriptionItemStatus, SubscriptionStatus, UpdateSubscriptionParams, UpdateSubscriptionParamsSubscription,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-use crate::common::{body, client, created, ok, only_request, page, query};
-
-fn pairs<const N: usize>(expected: [(&str, &str); N]) -> Vec<(String, String)> {
-    expected.map(|(key, value)| (key.to_owned(), value.to_owned())).to_vec()
-}
+use crate::common::{
+    assert_generated_idempotency_key, body, client, created, idempotency_key, ok, only_request, page, pairs, query,
+};
 
 fn subscription() -> Value {
     json!({
@@ -108,27 +110,28 @@ async fn create_sends_the_body_and_account_query() {
         .mount(&server)
         .await;
 
-    let params = CreateSubscription::new(
+    let params = CreateSubscriptionParams::new(
         "cus_test_1",
         Currency::Try,
-        vec![SubscriptionItemInput::new("price_test_1").quantity(2u32)],
+        vec![CreateSubscriptionParamsItem::new("price_test_1").quantity(2)],
     )
     .account_id("acc_test_1")
-    .payment_method_id("pm_test_1")
-    .trial_period_days(14u32)
-    .collection_behavior(CollectionBehavior::Email)
-    .days_until_due(7u32);
+    .payment_method_id(Some("pm_test_1".into()))
+    .trial_period_days(Some(14))
+    .collection_behavior(Some(CollectionBehavior::Email))
+    .days_until_due(Some(7));
     let subscription = client(&server).subscriptions().create(params).await.unwrap();
     assert_eq!(subscription.id, "sub_test_1");
     assert_eq!(subscription.status, SubscriptionStatus::PastDue);
     assert_eq!(subscription.items[0].status, SubscriptionItemStatus::Active);
-    assert_eq!(subscription.items[0].quantity, 2);
+    assert_eq!(subscription.items[0].quantity, 2.0);
     let dunning = subscription.dunning_state.unwrap();
-    assert_eq!(dunning.status, DunningStatus::Active);
-    assert_eq!(dunning.last_decline_type, Some(PaymentDeclineType::Soft));
+    assert_eq!(dunning.status, SubscriptionDunningStateStatus::Active);
+    assert_eq!(dunning.last_decline_type, Some(SubscriptionDunningStateLastDeclineType::Soft));
 
     let request = only_request(&server).await;
-    assert_eq!(query(&request), pairs([("account_id", "acc_test_1")]));
+    assert_generated_idempotency_key(&request);
+    assert_eq!(query(&request), pairs(&[("account_id", "acc_test_1")]));
     assert_eq!(
         body(&request),
         json!({
@@ -168,16 +171,14 @@ async fn list_sends_the_filters() {
         .mount(&server)
         .await;
 
-    let params =
-        ListSubscriptions::new().customer_id("cus_test_1").status(SubscriptionStatus::Active).page(2u32).limit(10u32);
+    let params = ListSubscriptionsParams::new()
+        .customer_id("cus_test_1")
+        .status(ListPaymentsParamsStatus::String("active".into()));
     let subscriptions = client(&server).subscriptions().list(params).await.unwrap();
     assert_eq!(subscriptions.data.len(), 1);
 
     let request = only_request(&server).await;
-    assert_eq!(
-        query(&request),
-        pairs([("customer_id", "cus_test_1"), ("limit", "10"), ("page", "2"), ("status", "active")])
-    );
+    assert_eq!(query(&request), pairs(&[("customer_id", "cus_test_1"), ("status", "active")]));
 }
 
 #[tokio::test]
@@ -189,14 +190,16 @@ async fn update_wraps_the_fields_in_subscription() {
         .mount(&server)
         .await;
 
-    let params = UpdateSubscription::new()
+    let fields = UpdateSubscriptionParamsSubscription::new()
         .payment_method_id(Some("pm_test_2".to_owned()))
         .collection_behavior(None)
         .days_until_due(Some(10));
-    let subscription = client(&server).subscriptions().update("sub_test_1", params).await.unwrap();
+    let subscription =
+        client(&server).subscriptions().update("sub_test_1", UpdateSubscriptionParams::new(fields)).await.unwrap();
     assert_eq!(subscription.id, "sub_test_1");
 
     let request = only_request(&server).await;
+    assert_eq!(idempotency_key(&request), None);
     assert_eq!(
         body(&request),
         json!({ "subscription": {
@@ -220,12 +223,14 @@ async fn cancel_wraps_the_fields_in_cancel() {
         .mount(&server)
         .await;
 
-    let params = CancelSubscription::new().canceled_reason("too expensive").prorate(true);
-    let subscription = client(&server).subscriptions().cancel("sub_test_1", params).await.unwrap();
+    let fields = CancelSubscriptionParamsCancel::new().canceled_reason(Some("too expensive".into())).prorate(true);
+    let subscription =
+        client(&server).subscriptions().cancel("sub_test_1", CancelSubscriptionParams::new(fields)).await.unwrap();
     assert_eq!(subscription.status, SubscriptionStatus::Canceled);
     assert_eq!(subscription.canceled_reason.as_deref(), Some("too expensive"));
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(body(&request), json!({ "cancel": { "canceled_reason": "too expensive", "prorate": true } }));
 }
 
@@ -240,7 +245,102 @@ async fn resume_posts_without_a_body() {
 
     let subscription = client(&server).subscriptions().resume("sub_test_1").await.unwrap();
     assert!(!subscription.cancel_at_period_end);
-    assert!(only_request(&server).await.body.is_empty());
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert!(request.body.is_empty());
+}
+
+#[tokio::test]
+async fn extend_trial_sends_the_new_end() {
+    let server = MockServer::start().await;
+    let mut trialing = subscription();
+    trialing["status"] = json!("trialing");
+    trialing["trial_end_at"] = json!("2027-01-15T00:00:00.000Z");
+    Mock::given(method("POST"))
+        .and(path("/v1/subscriptions/sub_test_1/extend-trial"))
+        .respond_with(ok(trialing))
+        .mount(&server)
+        .await;
+
+    let params = ExtendTrialSubscriptionParams::new("2027-01-15T00:00:00Z").account_id("acc_test_1");
+    let subscription = client(&server).subscriptions().extend_trial("sub_test_1", params).await.unwrap();
+    assert_eq!(subscription.status, SubscriptionStatus::Trialing);
+
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert_eq!(query(&request), pairs(&[("account_id", "acc_test_1")]));
+    assert_eq!(body(&request), json!({ "trial_end_at": "2027-01-15T00:00:00Z" }));
+}
+
+#[tokio::test]
+async fn retry_payment_reads_the_outcome() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/subscriptions/sub_test_1/retry-payment"))
+        .respond_with(ok(json!({
+            "subscription": subscription(),
+            "invoice_id": "in_test_1",
+            "charged": false,
+            "payment_id": "pmt_test_2",
+            "failure_code": "insufficient_funds",
+        })))
+        .mount(&server)
+        .await;
+
+    let result = client(&server)
+        .subscriptions()
+        .retry_payment("sub_test_1", RetryPaymentSubscriptionParams::new().account_id("acc_test_1"))
+        .await
+        .unwrap();
+    assert!(!result.charged);
+    assert_eq!(result.failure_code.as_deref(), Some("insufficient_funds"));
+    assert_eq!(result.subscription.id, "sub_test_1");
+
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert_eq!(query(&request), pairs(&[("account_id", "acc_test_1")]));
+    assert!(request.body.is_empty());
+}
+
+#[tokio::test]
+async fn send_reminder_reads_the_result() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/subscriptions/sub_test_1/send-reminder"))
+        .respond_with(ok(json!({ "subscription_id": "sub_test_1", "invoice_id": "in_test_1", "sent": true })))
+        .mount(&server)
+        .await;
+
+    let result = client(&server)
+        .subscriptions()
+        .send_reminder("sub_test_1", SendReminderSubscriptionParams::new())
+        .await
+        .unwrap();
+    assert_eq!(result.invoice_id, "in_test_1");
+    assert_eq!(result.sent, json!(true));
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert!(query(&request).is_empty());
+}
+
+#[tokio::test]
+async fn stats_reads_the_counts() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/subscriptions/stats"))
+        .respond_with(ok(json!({
+            "counts": [{ "status": "active", "count": 7 }, { "status": "past_due", "count": 1 }],
+            "total": 8,
+            "renewing_count": 6,
+        })))
+        .mount(&server)
+        .await;
+
+    let stats =
+        client(&server).subscriptions().stats(StatsSubscriptionParams::new().account_id("acc_test_1")).await.unwrap();
+    assert_eq!(stats.total, 8);
+    assert_eq!(stats.counts[1].status, SubscriptionStatus::PastDue);
+    assert_eq!(query(&only_request(&server).await), pairs(&[("account_id", "acc_test_1")]));
 }
 
 #[tokio::test]
@@ -254,9 +354,9 @@ async fn changes_list_reads_a_plain_array() {
 
     let changes = client(&server).subscriptions().changes().list("sub_test_1").await.unwrap();
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].change_type, SubscriptionChangeType::ReplaceItem);
+    assert_eq!(changes[0].change_type, SubscriptionChangeChangeType::ReplaceItem);
     assert_eq!(changes[0].status, SubscriptionChangeStatus::PendingPayment);
-    assert_eq!(changes[0].old_quantity, Some(2));
+    assert_eq!(changes[0].old_quantity, Some(2.0));
 }
 
 #[tokio::test]
@@ -276,13 +376,13 @@ async fn changes_preview_sends_the_change() {
         .mount(&server)
         .await;
 
-    let params = ChangeSubscription::new(SubscriptionChangeType::QuantityChange)
+    let params = PreviewSubscriptionChangeParams::new(SubscriptionChangeChangeType::QuantityChange)
         .item_id("subi_test_1")
-        .quantity(3u32)
-        .proration_behavior(ProrationBehavior::CreateProrations);
+        .quantity(3)
+        .proration_behavior(SubscriptionChangeProrationBehavior::CreateProrations);
     let preview = client(&server).subscriptions().changes().preview("sub_test_1", params).await.unwrap();
     assert_eq!(preview.amount_due_now, 1500);
-    assert_eq!(preview.proration_behavior, ProrationBehavior::CreateProrations);
+    assert_eq!(preview.proration_behavior, SubscriptionChangeProrationBehavior::CreateProrations);
 
     let request = only_request(&server).await;
     assert_eq!(
@@ -305,16 +405,17 @@ async fn changes_schedule_sends_the_change() {
         .mount(&server)
         .await;
 
-    let params = ChangeSubscription::new(SubscriptionChangeType::ReplaceItem)
+    let params = ScheduleSubscriptionChangeParams::new(SubscriptionChangeChangeType::ReplaceItem)
         .item_id("subi_test_1")
         .price_id("price_test_2")
-        .timing(SubscriptionChangeTiming::PeriodEnd)
+        .timing(ScheduleSubscriptionChangeParamsTiming::PeriodEnd)
         .payment_behavior(SubscriptionChangePaymentBehavior::AllowIncomplete);
     let change = client(&server).subscriptions().changes().schedule("sub_test_1", params).await.unwrap();
     assert_eq!(change.id, "subch_test_1");
     assert_eq!(change.payment_behavior, SubscriptionChangePaymentBehavior::PendingIfIncomplete);
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(
         body(&request),
         json!({
@@ -339,15 +440,12 @@ async fn changes_cancel_sends_the_reason() {
         .mount(&server)
         .await;
 
-    let change = client(&server)
-        .subscriptions()
-        .changes()
-        .cancel("sub_test_1", "subch_test_1", CancelSubscriptionChange::new().canceled_reason("customer changed mind"))
-        .await
-        .unwrap();
+    let params = CancelSubscriptionChangeParams::new().canceled_reason(Some("customer changed mind".into()));
+    let change = client(&server).subscriptions().changes().cancel("sub_test_1", "subch_test_1", params).await.unwrap();
     assert_eq!(change.status, SubscriptionChangeStatus::Canceled);
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(body(&request), json!({ "canceled_reason": "customer changed mind" }));
 }
 
@@ -369,6 +467,6 @@ async fn a_newer_api_does_not_break_reading() {
     assert_eq!(subscription.items[0].status, SubscriptionItemStatus::Unknown("frozen".into()));
     assert_eq!(
         subscription.dunning_state.unwrap().last_decline_type,
-        Some(PaymentDeclineType::Unknown("fraud".into()))
+        Some(SubscriptionDunningStateLastDeclineType::Unknown("fraud".into()))
     );
 }

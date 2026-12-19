@@ -112,6 +112,7 @@ models:
   rename:
     "enum:USD|TRY|EUR|GBP|JPY|CHF|SEK|NOK|DKK|PLN|CAD|MXN|BRL|RUB": Currency
     "enum:BILLING|SHIPPING|BOTH": AddressType
+    IngestMeterEventsParams1: MeterEventBatch
 
 resources:
   payments:
