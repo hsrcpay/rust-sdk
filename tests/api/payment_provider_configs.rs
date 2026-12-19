@@ -1,14 +1,24 @@
-use hsrcpay::Currency;
+use std::collections::BTreeMap;
+
 use hsrcpay::payment_provider_configs::{
-    CardOrigin, CreateFeeRule, CreatePaymentProviderConfig, GetConfigRouting, ListPaymentProviderConfigs,
-    PaymentProviderConfigStatus, ProviderCredentials, UpdateFeeRule, UpdatePaymentProviderConfig,
+    CreatePaymentProviderConfigFeeRuleParams, CreatePaymentProviderConfigFeeRuleParamsFixedMinor,
+    CreatePaymentProviderConfigParams, ListPaymentProviderConfigsParams, PaymentProviderConfigFeeRuleCardOrigin,
+    PaymentProviderConfigRoutingReferenceTargetKind, PaymentProviderConfigStatus, RoutingPaymentProviderConfigParams,
+    UpdatePaymentProviderConfigFeeRuleParams, UpdatePaymentProviderConfigParams,
 };
-use hsrcpay::payment_providers::MethodKind;
+use hsrcpay::payments::CreatePaymentParamsPreferencesMethodKind;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::common::{body, client, created, ok, only_request, page, query};
+use crate::common::{
+    assert_generated_idempotency_key, body, client, created, idempotency_key, ok, only_request, page, pairs, query,
+    requests,
+};
+
+fn map(value: Value) -> BTreeMap<String, Value> {
+    serde_json::from_value(value).unwrap()
+}
 
 fn fee_rule() -> Value {
     json!({
@@ -62,35 +72,31 @@ fn config() -> Value {
     })
 }
 
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
-}
-
 #[tokio::test]
-async fn list_sends_the_page() {
+async fn list_sends_the_filters() {
     let server = MockServer::start().await;
+    let mut with_stats = config();
+    with_stats["stats"] = json!({ "success_rate": 0.98, "p50_latency_ms": 420, "timeouts_1h": 0 });
     Mock::given(method("GET"))
         .and(path("/v1/payment-provider-configs"))
-        .respond_with(page(vec![config()]))
+        .respond_with(page(vec![with_stats]))
         .mount(&server)
         .await;
 
-    let configs = client(&server)
-        .payment_provider_configs()
-        .list(ListPaymentProviderConfigs::new().page(2u32).limit(5u32))
-        .await
-        .unwrap();
+    let params = ListPaymentProviderConfigsParams::new().account_id("ac_live_1").include_stats("true");
+    let configs = client(&server).payment_provider_configs().list(params).await.unwrap();
     let config = &configs.data[0];
     assert_eq!(config.status, PaymentProviderConfigStatus::Active);
     assert_eq!(config.webhook_url, None);
     assert_eq!(config.credentials["secret_key"]["set"], true);
+    assert_eq!(config.stats.as_ref().unwrap().success_rate, Some(0.98));
 
     let request = only_request(&server).await;
-    assert_eq!(query(&request), pairs(&[("limit", "5"), ("page", "2")]));
+    assert_eq!(query(&request), pairs(&[("account_id", "ac_live_1"), ("include_stats", "true")]));
 }
 
 #[tokio::test]
-async fn create_sends_the_account_in_the_query_and_masks_credentials_in_debug() {
+async fn create_sends_the_account_in_the_query() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/payment-provider-configs"))
@@ -98,17 +104,19 @@ async fn create_sends_the_account_in_the_query_and_masks_credentials_in_debug() 
         .mount(&server)
         .await;
 
-    let credentials = ProviderCredentials::new().insert("secret_key", "sk_live_topsecret");
-    let params = CreatePaymentProviderConfig::new("stripe", credentials, vec![json!({ "method": "card:visa" })])
-        .name("Stripe main");
-    let debug = format!("{params:?}");
-    assert!(!debug.contains("topsecret"), "{debug}");
-    assert!(debug.contains("secret_key"), "{debug}");
-
-    let config = client(&server).payment_provider_configs().create("ac_live_1", params).await.unwrap();
+    let params = CreatePaymentProviderConfigParams::new(
+        "ac_live_1",
+        "stripe",
+        map(json!({ "secret_key": "sk_live_topsecret" })),
+        vec![map(json!({ "method": "card:visa" }))],
+    )
+    .name("Stripe main");
+    let config = client(&server).payment_provider_configs().create(params).await.unwrap();
     assert_eq!(config.definition_issues[0].code, "unknown_field");
+    assert_eq!(config.definition_issues[0].path, "options.foo");
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(query(&request), pairs(&[("account_id", "ac_live_1")]));
     assert_eq!(
         body(&request),
@@ -132,10 +140,10 @@ async fn retrieve_reads_the_fee_rules() {
 
     let config = client(&server).payment_provider_configs().retrieve("ppc_1").await.unwrap();
     let rule = &config.fee_rules.unwrap()[0];
-    assert_eq!(rule.fixed_minor, 25);
-    assert_eq!(rule.card_origin, Some(CardOrigin::Domestic));
+    assert_eq!(rule.fixed_minor, "25");
+    assert_eq!(rule.percent_bps, 290.0);
+    assert_eq!(rule.card_origin, Some(PaymentProviderConfigFeeRuleCardOrigin::Domestic));
     assert_eq!(rule.currency, None);
-    assert_eq!(rule.method_label, None);
     assert_eq!(config.options["statement_descriptor"], "ACME");
 }
 
@@ -148,14 +156,25 @@ async fn update_sends_a_put_with_the_fields() {
         .mount(&server)
         .await;
 
-    let params = UpdatePaymentProviderConfig::new()
+    let params = UpdatePaymentProviderConfigParams::new()
         .status(PaymentProviderConfigStatus::Disabled)
-        .credentials(ProviderCredentials::new().insert("secret_key", "sk_live_rotated"));
-    assert!(!format!("{params:?}").contains("rotated"));
+        .credentials(map(json!({ "secret_key": "sk_live_rotated" })));
     client(&server).payment_provider_configs().update("ppc_1", params).await.unwrap();
 
     let request = only_request(&server).await;
+    assert_eq!(idempotency_key(&request), None);
     assert_eq!(body(&request), json!({ "status": "disabled", "credentials": { "secret_key": "sk_live_rotated" } }));
+}
+
+#[tokio::test]
+async fn update_is_retried_because_a_put_is_safe_to_repeat() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT")).respond_with(ResponseTemplate::new(502)).up_to_n_times(1).mount(&server).await;
+    Mock::given(method("PUT")).respond_with(ok(config())).mount(&server).await;
+
+    let params = UpdatePaymentProviderConfigParams::new().name("Stripe EU");
+    client(&server).payment_provider_configs().update("ppc_1", params).await.unwrap();
+    assert_eq!(requests(&server).await.len(), 2);
 }
 
 #[tokio::test]
@@ -181,22 +200,27 @@ async fn routing_reads_the_references() {
             "policy": { "id": "rp_1", "version": 3 },
             "referenced": true,
             "references": [{
-                "policy_id": "rp_1", "policy_version": 3, "rule_id": "rr_1",
-                "priority": 1, "position": 2, "strategy": "ordered",
+                "rule_id": "rr_1", "rule_name": "TR cards", "step_id": "st_1", "step_position": 2,
+                "target_kind": "config",
             }],
         })))
         .mount(&server)
         .await;
 
-    let routing = client(&server).payment_provider_configs().routing("ppc_1").await.unwrap();
+    let routing = client(&server)
+        .payment_provider_configs()
+        .routing("ppc_1", RoutingPaymentProviderConfigParams::new())
+        .await
+        .unwrap();
     assert!(routing.referenced);
     assert_eq!(routing.policy.unwrap().version, 3);
-    assert_eq!(routing.references[0].position, 2);
+    assert_eq!(routing.references[0].step_position, 2);
+    assert_eq!(routing.references[0].target_kind, PaymentProviderConfigRoutingReferenceTargetKind::Config);
     assert!(query(&only_request(&server).await).is_empty());
 }
 
 #[tokio::test]
-async fn routing_with_sends_the_account() {
+async fn routing_sends_the_account() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/payment-provider-configs/ppc_1/routing"))
@@ -208,7 +232,7 @@ async fn routing_with_sends_the_account() {
 
     let routing = client(&server)
         .payment_provider_configs()
-        .routing_with("ppc_1", GetConfigRouting::new().account_id("ac_live_1"))
+        .routing("ppc_1", RoutingPaymentProviderConfigParams::new().account_id("ac_live_1"))
         .await
         .unwrap();
     assert_eq!(routing.policy, None);
@@ -226,8 +250,9 @@ async fn fee_rules_list_returns_a_plain_list_with_labels() {
         .await;
 
     let rules = client(&server).payment_provider_configs().fee_rules().list("ppc_1").await.unwrap();
-    assert_eq!(rules[0].method_kind, Some(MethodKind::Card));
-    assert_eq!(rules[0].percent.as_deref(), Some("2.90"));
+    assert_eq!(rules[0].method_kind, Some(CreatePaymentParamsPreferencesMethodKind::Card));
+    assert_eq!(rules[0].method_label, "Visa");
+    assert_eq!(rules[0].percent, "2.90");
     assert_eq!(rules[0].installments, None);
 }
 
@@ -240,19 +265,25 @@ async fn fee_rules_create_sends_the_rule() {
         .mount(&server)
         .await;
 
-    let params =
-        CreateFeeRule::new(290u32, 25i64, Currency::Try).method_key("card:visa").card_origin(CardOrigin::Domestic);
+    let params = CreatePaymentProviderConfigFeeRuleParams::new(
+        290,
+        CreatePaymentProviderConfigFeeRuleParamsFixedMinor::String("25".into()),
+        "TRY",
+    )
+    .method_key(Some("card:visa".into()))
+    .card_origin(Some(PaymentProviderConfigFeeRuleCardOrigin::Domestic));
     let rule = client(&server).payment_provider_configs().fee_rules().create("ppc_1", params).await.unwrap();
     assert_eq!(rule.id, "pfr_1");
 
     let request = only_request(&server).await;
-    assert_eq!(
-        body(&request),
-        json!({
-            "percent_bps": 290, "fixed_minor": 25, "fixed_currency": "TRY",
-            "method_key": "card:visa", "card_origin": "domestic",
-        })
-    );
+    assert_generated_idempotency_key(&request);
+    let sent = body(&request);
+    assert_eq!(sent["percent_bps"].as_f64(), Some(290.0));
+    assert_eq!(sent["fixed_minor"], "25");
+    assert_eq!(sent["fixed_currency"], "TRY");
+    assert_eq!(sent["method_key"], "card:visa");
+    assert_eq!(sent["card_origin"], "domestic");
+    assert_eq!(sent.as_object().unwrap().len(), 5);
 }
 
 #[tokio::test]
@@ -264,10 +295,13 @@ async fn fee_rules_update_can_clear_a_match_field() {
         .mount(&server)
         .await;
 
-    let params = UpdateFeeRule::new().card_origin(None).percent_bps(310u32);
+    let params = UpdatePaymentProviderConfigFeeRuleParams::new().card_origin(None).percent_bps(310);
     client(&server).payment_provider_configs().fee_rules().update("ppc_1", "pfr_1", params).await.unwrap();
     let request = only_request(&server).await;
-    assert_eq!(body(&request), json!({ "card_origin": null, "percent_bps": 310 }));
+    let sent = body(&request);
+    assert_eq!(sent["card_origin"], Value::Null);
+    assert_eq!(sent["percent_bps"].as_f64(), Some(310.0));
+    assert_eq!(sent.as_object().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -304,9 +338,9 @@ async fn fee_rules_options_reads_the_picker_data() {
         .await;
 
     let options = client(&server).payment_provider_configs().fee_rules().options("ppc_1").await.unwrap();
-    assert_eq!(options.methods[0].installment_counts, vec![2, 3, 6]);
-    assert_eq!(options.card_origins[1], CardOrigin::International);
-    assert_eq!(options.percent_bps.max, 10000);
+    assert_eq!(options.methods[0].installment_counts, vec![2.0, 3.0, 6.0]);
+    assert_eq!(options.card_origins[1], PaymentProviderConfigFeeRuleCardOrigin::International);
+    assert_eq!(options.percent_bps.max, 10000.0);
 }
 
 #[tokio::test]
@@ -315,14 +349,11 @@ async fn a_newer_api_does_not_break_reading() {
     let mut newer = config();
     newer["status"] = json!("suspended");
     newer["fee_rules"][0]["card_origin"] = json!("regional");
-    newer["fee_rules"][0]["fixed_minor"] = json!(40);
     newer["a_new_field"] = json!({ "nested": true });
     Mock::given(method("GET")).respond_with(ok(newer)).mount(&server).await;
 
     let config = client(&server).payment_provider_configs().retrieve("ppc_1").await.unwrap();
     assert_eq!(config.status, PaymentProviderConfigStatus::Unknown("suspended".into()));
     let rule = &config.fee_rules.unwrap()[0];
-    assert_eq!(rule.card_origin, Some(CardOrigin::Unknown("regional".into())));
-    assert_eq!(rule.fixed_minor, 40);
-    assert_eq!(serde_json::to_value(rule).unwrap()["fixed_minor"], "40");
+    assert_eq!(rule.card_origin, Some(PaymentProviderConfigFeeRuleCardOrigin::Unknown("regional".into())));
 }

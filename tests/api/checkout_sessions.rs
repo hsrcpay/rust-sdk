@@ -1,16 +1,21 @@
 use hsrcpay::Currency;
 use hsrcpay::checkout_sessions::{
-    AmountMode, BillingInterval, CheckoutLineItemInput, CheckoutPayer, CheckoutSessionStatus, CollectAddress,
-    CreateCheckoutSession, CustomFieldType, LineItemSourceType, ListCheckoutSessions, PrepareCheckoutSession,
-    SearchCheckoutSessions, UpdateCheckoutAmount, UpdateCheckoutSession,
+    CheckoutSessionAmountMode, CheckoutSessionCollectAddress, CheckoutSessionCustomFieldsSchemaType,
+    CheckoutSessionInvoiceStatus, CheckoutSessionLineItemCatalogPriceInterval, CheckoutSessionLineItemSourceType,
+    CheckoutSessionStatus, CreateCheckoutSessionParams, CreateCheckoutSessionParamsLineItem,
+    ListCheckoutSessionsParams, PrepareCheckoutParams, PrepareCheckoutParamsPayer, SearchCheckoutSessionsParams,
+    UpdateCheckoutAmountParams, UpdateCheckoutSessionParams,
 };
-use hsrcpay::payments::PaymentStatus;
-use hsrcpay::prices::PriceType;
+use hsrcpay::payments::{PaymentNextAction, PaymentStatus};
+use hsrcpay::products::ProductDefaultPriceType;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::common::{body, client, created, ok, only_request, page, public_client, query};
+use crate::common::{
+    assert_generated_idempotency_key, body, client, created, header, idempotency_key, ok, only_request, page, pairs,
+    public_client, query, requests,
+};
 
 fn line_item() -> Value {
     json!({
@@ -116,10 +121,6 @@ fn hosted_session() -> Value {
     session
 }
 
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
-}
-
 #[tokio::test]
 async fn create_sends_the_body_and_the_account_in_the_query() {
     let server = MockServer::start().await;
@@ -129,22 +130,23 @@ async fn create_sends_the_body_and_the_account_in_the_query() {
         .mount(&server)
         .await;
 
-    let params = CreateCheckoutSession::new(Currency::Try)
+    let params = CreateCheckoutSessionParams::new(Currency::Try)
         .account_id("ac_test_1")
-        .line_items([CheckoutLineItemInput::new("price_test_1").quantity(2u32)])
+        .line_items([CreateCheckoutSessionParamsLineItem::new("price_test_1").quantity(2)])
         .success_url("https://example.com/thanks")
         .expires_at("2026-06-13T09:39:18.120Z");
     let session = client(&server).checkout_sessions().create(params).await.unwrap();
     assert_eq!(session.token, "cst_test_abc");
-    assert_eq!(session.amount_mode, AmountMode::LineItems);
-    assert_eq!(session.final_amount, Some(59800));
+    assert_eq!(session.amount_mode, CheckoutSessionAmountMode::LineItems);
+    assert_eq!(session.final_amount, Some(59800.0));
     let item = &session.line_items.as_ref().unwrap()[0];
-    assert_eq!(item.source_type, LineItemSourceType::ProductPrice);
-    assert_eq!(item.subtotal, 59800);
+    assert_eq!(item.source_type, CheckoutSessionLineItemSourceType::ProductPrice);
+    assert_eq!(item.subtotal, 59800.0);
     assert_eq!(item.catalog, None);
-    assert_eq!(session.custom_fields_schema.unwrap()[0].r#type, CustomFieldType::Text);
+    assert_eq!(session.custom_fields_schema.unwrap()[0].r#type, CheckoutSessionCustomFieldsSchemaType::Text);
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1")]));
     assert_eq!(
         body(&request),
@@ -158,6 +160,20 @@ async fn create_sends_the_body_and_the_account_in_the_query() {
 }
 
 #[tokio::test]
+async fn create_sends_a_fixed_amount() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(created(checkout_session())).mount(&server).await;
+
+    let params = CreateCheckoutSessionParams::new(Currency::Usd).amount(2500).customer_id("cus_test_1");
+    client(&server).checkout_sessions().create(params).await.unwrap();
+
+    let sent = body(&only_request(&server).await);
+    assert_eq!(sent["currency"], "USD");
+    assert_eq!(sent["customer_id"], "cus_test_1");
+    assert_eq!(sent["amount"].as_f64(), Some(2500.0));
+}
+
+#[tokio::test]
 async fn retrieve_reads_one_session() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -168,14 +184,37 @@ async fn retrieve_reads_one_session() {
 
     let session = client(&server).checkout_sessions().retrieve("cs_test_1").await.unwrap();
     assert_eq!(session.status, CheckoutSessionStatus::Pending);
-    assert_eq!(session.collect_address, CollectAddress::None);
+    assert_eq!(session.collect_address, CheckoutSessionCollectAddress::None);
     assert_eq!(session.metadata["order_id"], "ORD-42");
     assert_eq!(session.payment, None);
+    assert_eq!(session.invoice, None);
     assert_eq!(session.sandbox_mode, Some(true));
 }
 
 #[tokio::test]
-async fn list_sends_the_page() {
+async fn retrieve_reads_the_invoice_of_an_invoice_session() {
+    let server = MockServer::start().await;
+    let mut session = checkout_session();
+    session["invoice"] = json!({
+        "status": "open", "payable": true, "pay_url": "https://pay.hsrcpay.com/i/1", "currency": "TRY",
+        "subtotal": 59800, "discount_amount": 0, "tax_amount": 0, "credit_amount": 0, "total": 59800,
+        "amount_paid": 0, "amount_due": 59800, "number": "INV-0001", "description": null,
+        "billed_to": { "name": "Ada", "email": "ada@example.com" },
+        "lines": [{ "type": "subscription", "description": "Pro plan", "amount": 59800, "currency": "TRY" }],
+        "public_token": "inv_tok_1",
+    });
+    Mock::given(method("GET")).respond_with(ok(session)).mount(&server).await;
+
+    let invoice = client(&server).checkout_sessions().retrieve("cs_test_1").await.unwrap().invoice.unwrap();
+    assert_eq!(invoice.status, CheckoutSessionInvoiceStatus::Open);
+    assert!(invoice.payable);
+    assert_eq!(invoice.amount_due, 59800);
+    assert_eq!(invoice.lines[0].amount, 59800);
+    assert_eq!(invoice.billed_to.unwrap().email.as_deref(), Some("ada@example.com"));
+}
+
+#[tokio::test]
+async fn list_sends_the_account() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/checkout-sessions"))
@@ -183,15 +222,18 @@ async fn list_sends_the_page() {
         .mount(&server)
         .await;
 
-    let sessions =
-        client(&server).checkout_sessions().list(ListCheckoutSessions::new().page(3u32).limit(20u32)).await.unwrap();
+    let sessions = client(&server)
+        .checkout_sessions()
+        .list(ListCheckoutSessionsParams::new().account_id("ac_test_1"))
+        .await
+        .unwrap();
     assert_eq!(sessions.data[0].id, "cs_test_1");
     let request = only_request(&server).await;
-    assert_eq!(query(&request), pairs(&[("limit", "20"), ("page", "3")]));
+    assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1")]));
 }
 
 #[tokio::test]
-async fn update_sends_status_and_metadata() {
+async fn update_sends_a_put_with_status_and_metadata() {
     let server = MockServer::start().await;
     Mock::given(method("PUT"))
         .and(path("/v1/checkout-sessions/cs_test_1"))
@@ -201,9 +243,10 @@ async fn update_sends_status_and_metadata() {
 
     let mut metadata = hsrcpay::Metadata::new();
     metadata.insert("order_id".into(), json!("ORD-43"));
-    let params = UpdateCheckoutSession::new().status(CheckoutSessionStatus::Cancelled).metadata(metadata);
+    let params = UpdateCheckoutSessionParams::new().status(CheckoutSessionStatus::Cancelled).metadata(metadata);
     client(&server).checkout_sessions().update("cs_test_1", params).await.unwrap();
     let request = only_request(&server).await;
+    assert_eq!(idempotency_key(&request), None);
     assert_eq!(body(&request), json!({ "status": "CANCELLED", "metadata": { "order_id": "ORD-43" } }));
 }
 
@@ -221,6 +264,7 @@ async fn expire_posts_without_a_body() {
     let session = client(&server).checkout_sessions().expire("cs_test_1").await.unwrap();
     assert_eq!(session.status, CheckoutSessionStatus::Expired);
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert!(request.body.is_empty());
 }
 
@@ -233,8 +277,11 @@ async fn search_sends_q_and_account_and_reads_a_list() {
         .mount(&server)
         .await;
 
-    let sessions =
-        client(&server).checkout_sessions().search(SearchCheckoutSessions::new("ORD-42", "ac_test_1")).await.unwrap();
+    let sessions = client(&server)
+        .checkout_sessions()
+        .search(SearchCheckoutSessionsParams::new("ORD-42", "ac_test_1"))
+        .await
+        .unwrap();
     assert_eq!(sessions.len(), 1);
     let request = only_request(&server).await;
     assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1"), ("q", "ORD-42")]));
@@ -253,19 +300,21 @@ async fn public_retrieve_by_token_reads_the_hosted_view() {
     let catalog = session.line_items.as_ref().unwrap()[0].catalog.clone().unwrap();
     assert_eq!(catalog.product.unwrap().marketing_features, ["Unlimited seats"]);
     let price = catalog.price.unwrap();
-    assert_eq!(price.r#type, PriceType::Recurring);
-    assert_eq!(price.interval, Some(BillingInterval::Month));
+    assert_eq!(price.r#type, ProductDefaultPriceType::Recurring);
+    assert_eq!(price.interval, Some(CheckoutSessionLineItemCatalogPriceInterval::Month));
     assert_eq!(session.payment_method_types, Some(vec!["card".to_owned(), "wallet".to_owned()]));
+    assert_eq!(session.payment_methods.unwrap()[0].method_key, "card:visa");
     let payment = session.payment.unwrap();
     assert_eq!(payment.id, "pmt_test_1");
     assert_eq!(payment.status, PaymentStatus::RequiresAction);
+    assert!(matches!(payment.next_action, Some(PaymentNextAction::Redirect(_))));
 
     let request = only_request(&server).await;
-    assert_eq!(request.headers.get("authorization").unwrap(), "Bearer pk_test_mock");
+    assert_eq!(header(&request, "authorization").as_deref(), Some("Bearer pk_test_mock"));
 }
 
 #[tokio::test]
-async fn public_update_amount_sends_the_amount() {
+async fn public_update_amount_sends_a_patch_once() {
     let server = MockServer::start().await;
     let mut session = hosted_session();
     session["amount_mode"] = json!("CUSTOMER_INPUT");
@@ -280,12 +329,27 @@ async fn public_update_amount_sends_the_amount() {
 
     let session = public_client(&server)
         .checkout_sessions()
-        .update_amount("cst_test_abc", UpdateCheckoutAmount::new(5000i64))
+        .update_amount("cst_test_abc", UpdateCheckoutAmountParams::new(5000))
         .await
         .unwrap();
-    assert_eq!(session.customer_entered_amount, Some(5000));
+    assert_eq!(session.customer_entered_amount, Some(5000.0));
     let request = only_request(&server).await;
+    assert_eq!(idempotency_key(&request), None);
     assert_eq!(body(&request), json!({ "amount": 5000 }));
+}
+
+#[tokio::test]
+async fn public_update_amount_is_not_retried() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH")).respond_with(ResponseTemplate::new(503)).mount(&server).await;
+
+    let error = public_client(&server)
+        .checkout_sessions()
+        .update_amount("cst_test_abc", UpdateCheckoutAmountParams::new(5000))
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), Some(503));
+    assert_eq!(requests(&server).await.len(), 1);
 }
 
 #[tokio::test]
@@ -304,16 +368,17 @@ async fn public_prepare_sends_the_payer() {
         .mount(&server)
         .await;
 
-    let payer = CheckoutPayer::new().name("Ada Lovelace").email("ada@example.com").billing_address(None);
+    let payer = PrepareCheckoutParamsPayer::new().name("Ada Lovelace").email("ada@example.com").billing_address(None);
     let prepared = public_client(&server)
         .checkout_sessions()
-        .prepare("cst_test_abc", PrepareCheckoutSession::new().payer(payer))
+        .prepare("cst_test_abc", PrepareCheckoutParams::new().payer(payer))
         .await
         .unwrap();
     assert_eq!(prepared.checkout_session.status, CheckoutSessionStatus::Processing);
     assert_eq!(prepared.payment["id"], "pmt_test_1");
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(
         body(&request),
         json!({ "payer": { "name": "Ada Lovelace", "email": "ada@example.com", "billing_address": null } })
@@ -342,6 +407,6 @@ async fn a_newer_api_does_not_break_reading() {
     assert_eq!(item.source_type.as_str(), "COUPON");
     assert_eq!(
         item.catalog.as_ref().unwrap().price.as_ref().unwrap().interval,
-        Some(BillingInterval::Unknown("QUARTER".into()))
+        Some(CheckoutSessionLineItemCatalogPriceInterval::Unknown("QUARTER".into()))
     );
 }

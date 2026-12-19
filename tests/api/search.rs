@@ -1,9 +1,9 @@
-use hsrcpay::search::{SearchCategory, SearchParams};
+use hsrcpay::search::QuerySearchParams;
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-use crate::common::{client, ok, only_request, query};
+use crate::common::{client, ok, only_request, pairs, query};
 
 #[tokio::test]
 async fn query_sends_the_text_in_the_path_and_the_scope_in_the_query() {
@@ -22,17 +22,26 @@ async fn query_sends_the_text_in_the_path_and_the_scope_in_the_query() {
 
     let hits = client(&server)
         .search()
-        .query("jane doe", SearchParams::new("ac_test_1", SearchCategory::Customer))
+        .query("jane doe", QuerySearchParams::new("ac_test_1").category("customer"))
         .await
         .unwrap();
-    assert_eq!(hits[0].resource, SearchCategory::Customer);
-    assert_eq!(hits[0].id.as_deref(), Some("cus_1"));
-    assert_eq!(hits[0].fields["email"], "jane@example.com");
-    assert!(hits[0].fields["phone"].is_null());
+    assert_eq!(hits[0]["resource"], "customer");
+    assert_eq!(hits[0]["id"], "cus_1");
+    assert_eq!(hits[0]["email"], "jane@example.com");
+    assert!(hits[0]["phone"].is_null());
 
     let request = only_request(&server).await;
-    let expected = [("account_id", "ac_test_1"), ("category", "customer")];
-    assert_eq!(query(&request), expected.map(|(key, value)| (key.to_owned(), value.to_owned())));
+    assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1"), ("category", "customer")]));
+}
+
+#[tokio::test]
+async fn a_text_with_a_slash_stays_one_path_segment() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/v1/search/a%2Fb")).respond_with(ok(json!([]))).mount(&server).await;
+
+    let hits = client(&server).search().query("a/b", QuerySearchParams::new("ac_test_1")).await.unwrap();
+    assert!(hits.is_empty());
+    assert_eq!(query(&only_request(&server).await), pairs(&[("account_id", "ac_test_1")]));
 }
 
 #[tokio::test]
@@ -48,10 +57,9 @@ async fn a_newer_api_does_not_break_reading() {
 
     let hits = client(&server)
         .search()
-        .query("stripe", SearchParams::new("ac_test_1", SearchCategory::PaymentProvider))
+        .query("stripe", QuerySearchParams::new("ac_test_1").category("payment_provider"))
         .await
         .unwrap();
-    assert_eq!(hits[0].resource, SearchCategory::Unknown("invoice".into()));
-    assert_eq!(hits[1].id, None);
-    assert_eq!(hits[1].fields["identifier"], "stripe");
+    assert_eq!(hits[0]["resource"], "invoice");
+    assert_eq!(hits[1]["identifier"], "stripe");
 }

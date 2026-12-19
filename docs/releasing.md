@@ -1,62 +1,77 @@
 # Releasing (maintainers)
 
-The version in `Cargo.toml` is the only switch. There is no release branch, no release pull request, no changelog
-file to maintain and no tag to push by hand.
+`main` is the only branch. Versions, tags, the changelog and crates.io publishing are automated with
+[release-please](https://github.com/googleapis/release-please).
 
-## How to release
+## How it works
 
-1. Open a pull request that sets `version` in `Cargo.toml` to the new version (run `cargo check` once so
-   `Cargo.lock` follows) and merge it into `main`.
-2. That is all. The `Release` workflow sees a version without a `vX.Y.Z` tag and then:
-   1. runs the format check, Clippy and the tests again;
-   2. publishes the crate to crates.io;
-   3. creates the tag `vX.Y.Z` and a GitHub release whose notes are generated from the merged pull requests.
+1. Merge pull requests into `main` with a conventional-commit title (squash merge uses the PR title as the commit):
+   `feat:`, `fix:`, `perf:`, `docs:`, `chore:`, `test:`, `refactor:`.
+2. Every push to `main` runs CI. The release workflow then opens or updates one **release pull request** with the next
+   version in `Cargo.toml` and `Cargo.lock` and the generated `CHANGELOG.md` entry.
+3. Merge the release pull request when you want to ship. That creates the `vX.Y.Z` tag and the GitHub release, and the
+   same workflow verifies the tagged commit and publishes the crate to crates.io.
 
-Every other push to `main` runs the same workflow, which sees that the version is already tagged and stops.
+Nothing is published from a plain push to `main`, and nobody tags by hand.
 
-The version bump can be its own pull request or ride along with the last change of the release.
+## Version rules
 
-## Which version
-
-The crate follows [Semantic Versioning](https://semver.org/):
-
-| Change | Bump |
+| Commit | Bump |
 |---|---|
-| Bug fix, documentation | patch |
-| New resource, method, optional parameter or response field | minor |
-| Anything that can break code that compiled before | major, or minor while the version is below 1.0.0 |
+| `fix:`, `perf:` | patch |
+| `feat:` | minor |
+| `feat!:` or a `BREAKING CHANGE:` footer | major (minor while the version is below 1.0.0) |
 
-A version with a suffix (`1.0.0-rc.1`) is published as a pre-release: Cargo never picks it unless asked for by
-its exact version, and the GitHub release is marked as a pre-release.
+`docs:`, `chore:`, `test:` and `refactor:` do not trigger a release on their own. A version with a suffix
+(`1.1.0-rc.1`) is a pre-release: Cargo never picks it unless asked for by its exact version.
 
 ## Why it can be trusted
 
 - **No stored registry token.** The workflow proves its identity to crates.io with OpenID Connect
   ([Trusted Publishing](https://crates.io/docs/trusted-publishing)) and gets a token that lives 30 minutes.
   crates.io accepts it only from `hsrcpay/rust-sdk`, the workflow file `release.yaml` and the `release` environment.
-- **Nothing unverified ships.** The release job runs the checks itself, on the exact commit it publishes.
-- **Reruns are safe.** If a run stops halfway, run it again: it skips the upload when the version is already on
-  crates.io and still creates the tag and release.
-- **Optional manual gate.** Add required reviewers to the `release` environment (repository settings,
-  Environments) and every release waits for an approval.
+- **Nothing unverified ships.** The publish job runs the checks itself, on the exact tagged commit.
+- **Reruns are safe.** Rerun a failed publish job: it skips the upload when the version is already on crates.io.
+- **Optional manual gate.** Add required reviewers to the `release` environment (repository settings, Environments).
 
 A published version cannot be replaced. If a release is broken, fix it and release the next patch version; use
 `cargo yank` for a version nobody should pick up any more.
 
-## One-time setup
+## Requirements
 
-crates.io requires the very first upload of a crate to be done with a personal token. After that the workflow
-takes over.
-
-1. Log in to [crates.io](https://crates.io) and create an API token with the `publish-new` scope.
-2. From a clean checkout of `main`: `cargo publish`. This reserves the name `hsrcpay` and uploads the first version.
-   Revoke the token afterwards.
-3. On crates.io open the crate, Settings, Trusted Publishing, Add, GitHub, and enter:
-   repository owner `hsrcpay`, repository name `rust-sdk`, workflow filename `release.yaml`, environment `release`.
-4. Push `main`. The workflow finds the version on crates.io already, skips the upload and creates the first tag
-   and GitHub release.
+- crates.io Trusted Publishing for `hsrcpay`: repository owner `hsrcpay`, repository `rust-sdk`, workflow
+  `release.yaml`, environment `release`.
+- The organization must allow GitHub Actions to create and approve pull requests (Organization settings, Actions,
+  General). Without it the release pull request cannot be opened.
 
 ## What CI checks
 
 Formatting, Clippy with warnings as errors, the unit and API tests, the documentation build, a packaging dry run
-(`cargo publish --dry-run`), a build with the `native-tls` feature and a build on the minimum supported Rust version.
+(`cargo publish --dry-run`), a build with the `native-tls` feature, a build on the minimum supported Rust version, and
+the pull request title.
+
+## Generated code
+
+The SDK code is generated from the HSRCPay OpenAPI document by [sdkgen](https://github.com/hsrcpay/sdk-generator),
+configured in `sdkgen.yaml`. Files that start with `Code generated by sdkgen. DO NOT EDIT.` are overwritten on every
+run; change the generator or `sdkgen.yaml` instead.
+
+The **Regenerate SDK** workflow (daily, by hand, or by a `repository_dispatch` of type `openapi-updated` with an
+optional `client_payload.spec` URL) runs sdkgen and opens or updates one pull request on the branch
+`sdkgen/regenerate`. Merge it like any other pull request; release-please then opens the release pull request.
+
+```
+OpenAPI spec ──► Regenerate SDK ──► PR "feat: …" ──merge──► release PR ──merge──► tag + GitHub release + publish
+```
+
+| Setting | Where | Meaning |
+|---|---|---|
+| `HSRCPAY_OPENAPI_URL` | repository variable, optional | Spec URL. Default `https://api.hsrcpay.com/v1/openapi/json` |
+| `SDKGEN_PR_TOKEN` | repository secret, optional | Token that opens the pull request, so CI runs on it |
+
+## API version and package version
+
+The package has a semantic version; the HSRCPay API version is a date, pinned in `sdkgen.yaml` (`api_version`) and
+sent as `Hsrcpay-Version` on every request. When the spec's `info.x-hsrcpay-api-version` changes, the regenerate pull
+request pins the new date and is titled `feat!:` with a `BREAKING CHANGE` footer, so the next release is a major
+version. The README and every release note name the pinned API version.

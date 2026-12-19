@@ -1,11 +1,13 @@
 use hsrcpay::payment_providers::{
-    ListPaymentProviders, MethodKind, ProviderCountries, ProviderEnvironment, RetrievePaymentProvider,
+    ListPaymentProvidersParams, PaymentProviderCountries, RetrievePaymentProviderParams,
+    RetrievePaymentProviderParamsSandboxMode,
 };
+use hsrcpay::payments::CreatePaymentParamsPreferencesMethodKind;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-use crate::common::{client, ok, only_request, page, query};
+use crate::common::{client, ok, only_request, page, pairs, query};
 
 fn provider() -> Value {
     json!({
@@ -36,10 +38,6 @@ fn provider() -> Value {
     })
 }
 
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
-}
-
 #[tokio::test]
 async fn list_sends_the_filters_and_a_false_sandbox_mode() {
     let server = MockServer::start().await;
@@ -49,17 +47,16 @@ async fn list_sends_the_filters_and_a_false_sandbox_mode() {
         .mount(&server)
         .await;
 
-    let params = ListPaymentProviders::new()
-        .sandbox_mode(false)
-        .method_kind(MethodKind::Card)
+    let params = ListPaymentProvidersParams::new()
+        .sandbox_mode(RetrievePaymentProviderParamsSandboxMode::False)
+        .method_kind(CreatePaymentParamsPreferencesMethodKind::Card)
         .country("TR")
-        .query("stri")
-        .page(1u32);
+        .query("stri");
     let providers = client(&server).payment_providers().list(params).await.unwrap();
     let stripe = &providers.data[0];
-    assert!(stripe.countries.is_global());
-    assert_eq!(stripe.method_kinds, vec![MethodKind::Card, MethodKind::Wallet]);
-    assert_eq!(stripe.environments[1], ProviderEnvironment::Sandbox);
+    assert_eq!(stripe.countries, PaymentProviderCountries::Variant("global".into()));
+    assert_eq!(stripe.method_kinds, ["card", "wallet"]);
+    assert_eq!(stripe.environments[1], "sandbox");
     assert!(stripe.credentials_fields[0].secret);
     assert_eq!(stripe.credentials_fields[0].help_text, None);
     assert_eq!(stripe.credentials_fields[0].order, Some(1.5));
@@ -68,13 +65,7 @@ async fn list_sends_the_filters_and_a_false_sandbox_mode() {
     let request = only_request(&server).await;
     assert_eq!(
         query(&request),
-        pairs(&[
-            ("country", "TR"),
-            ("method_kind", "card"),
-            ("page", "1"),
-            ("query", "stri"),
-            ("sandbox_mode", "false"),
-        ])
+        pairs(&[("country", "TR"), ("method_kind", "card"), ("query", "stri"), ("sandbox_mode", "false")])
     );
 }
 
@@ -85,15 +76,15 @@ async fn retrieve_reads_one_provider() {
     local["countries"] = json!(["TR"]);
     Mock::given(method("GET")).and(path("/v1/payment-providers/iyzico")).respond_with(ok(local)).mount(&server).await;
 
-    let provider = client(&server).payment_providers().retrieve("iyzico").await.unwrap();
-    assert_eq!(provider.countries, ProviderCountries::Countries(vec!["TR".into()]));
-    assert!(!provider.countries.is_global());
+    let provider =
+        client(&server).payment_providers().retrieve("iyzico", RetrievePaymentProviderParams::new()).await.unwrap();
+    assert_eq!(provider.countries, PaymentProviderCountries::List(vec!["TR".into()]));
     assert_eq!(provider.capabilities[0]["minAmountMinor"], "50");
     assert!(query(&only_request(&server).await).is_empty());
 }
 
 #[tokio::test]
-async fn retrieve_with_sends_the_mode() {
+async fn retrieve_sends_the_account_and_the_mode() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/payment-providers/stripe"))
@@ -101,13 +92,12 @@ async fn retrieve_with_sends_the_mode() {
         .mount(&server)
         .await;
 
-    client(&server)
-        .payment_providers()
-        .retrieve_with("stripe", RetrievePaymentProvider::new().account_id("ac_test_1"))
-        .await
-        .unwrap();
+    let params = RetrievePaymentProviderParams::new()
+        .account_id("ac_test_1")
+        .sandbox_mode(RetrievePaymentProviderParamsSandboxMode::True);
+    client(&server).payment_providers().retrieve("stripe", params).await.unwrap();
     let request = only_request(&server).await;
-    assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1")]));
+    assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1"), ("sandbox_mode", "true")]));
 }
 
 #[tokio::test]
@@ -120,7 +110,8 @@ async fn a_newer_api_does_not_break_reading() {
     newer["credentials_fields"][0]["new"] = json!(1);
     Mock::given(method("GET")).respond_with(ok(newer)).mount(&server).await;
 
-    let provider = client(&server).payment_providers().retrieve("stripe").await.unwrap();
-    assert_eq!(provider.method_kinds, vec![MethodKind::Unknown("bnpl".into())]);
-    assert_eq!(provider.environments, vec![ProviderEnvironment::Unknown("staging".into())]);
+    let provider =
+        client(&server).payment_providers().retrieve("stripe", RetrievePaymentProviderParams::new()).await.unwrap();
+    assert_eq!(provider.method_kinds, ["bnpl"]);
+    assert_eq!(provider.environments, ["staging"]);
 }

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "rust",
+  "bootstrap-sha": "f53769ef965f3c6a81032b3211b2ef55df978707",
+  "packages": {
+    ".": {
+      "package-name": "hsrcpay",
+      "include-component-in-tag": false,
+      "bump-minor-pre-major": true,
+      "release-as": "1.0.0",
+      "changelog-path": "CHANGELOG.md",
+      "changelog-sections": [
+        { "type": "feat", "section": "Features" },
+        { "type": "fix", "section": "Bug Fixes" },
+        { "type": "perf", "section": "Performance" },
+        { "type": "revert", "section": "Reverts" },
+        { "type": "docs", "section": "Documentation" }
+      ]
+    }
+  }
+}

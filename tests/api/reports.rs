@@ -1,10 +1,10 @@
 use hsrcpay::Currency;
-use hsrcpay::reports::{ExportReport, GetPaymentsSummary, ReportType};
+use hsrcpay::reports::{ExportReportParams, ExportReportParamsType, PaymentsSummaryParams, TodayReportParams};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-use crate::common::{body, client, ok, only_request, query};
+use crate::common::{assert_generated_idempotency_key, body, client, ok, only_request, pairs, query};
 
 fn summary() -> Value {
     json!({
@@ -38,10 +38,6 @@ fn export() -> Value {
     })
 }
 
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
-}
-
 #[tokio::test]
 async fn payments_summary_sends_the_range() {
     let server = MockServer::start().await;
@@ -51,7 +47,7 @@ async fn payments_summary_sends_the_range() {
         .mount(&server)
         .await;
 
-    let params = GetPaymentsSummary::new().from("2026-06-01").to("2026-06-02").currency(Currency::Try);
+    let params = PaymentsSummaryParams::new().from("2026-06-01").to("2026-06-02").currency(Currency::Try);
     let summary = client(&server).reports().payments_summary(params).await.unwrap();
     let try_summary = &summary.currencies[0];
     assert_eq!(try_summary.currency, Currency::Try);
@@ -68,15 +64,45 @@ async fn export_sends_the_body_and_the_account_in_the_query() {
     let server = MockServer::start().await;
     Mock::given(method("POST")).and(path("/v1/reports/export")).respond_with(ok(export())).mount(&server).await;
 
-    let params = ExportReport::new(ReportType::Refunds).account_id("ac_test_1").from("2026-06-01");
+    let params = ExportReportParams::new(ExportReportParamsType::Refunds).account_id("ac_test_1").from("2026-06-01");
     let report = client(&server).reports().export(params).await.unwrap();
-    assert_eq!(report.r#type, ReportType::Refunds);
+    assert_eq!(report.r#type, ExportReportParamsType::Refunds);
     assert_eq!(report.row_count, 1);
     assert!(report.content.starts_with("id,amount"));
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1")]));
     assert_eq!(body(&request), json!({ "type": "refunds", "from": "2026-06-01" }));
+}
+
+#[tokio::test]
+async fn today_sends_the_time_zone() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/reports/today"))
+        .respond_with(ok(json!({
+            "time_zone": "Europe/Istanbul",
+            "start": "2026-06-13T00:00:00+03:00",
+            "end": "2026-06-14T00:00:00+03:00",
+            "previous_start": "2026-06-12T00:00:00+03:00",
+            "previous_end": "2026-06-13T00:00:00+03:00",
+            "currencies": [{ "currency": "TRY", "volume": 59800, "previous_volume": 29900, "succeeded_count": 2, "refunded_count": 0 }],
+            "failed_count": 1,
+            "success_rate": 0.66,
+            "avg_response_ms": null,
+        })))
+        .mount(&server)
+        .await;
+
+    let params = TodayReportParams::new().account_id("ac_test_1").time_zone("Europe/Istanbul");
+    let report = client(&server).reports().today(params).await.unwrap();
+    assert_eq!(report.currencies[0].volume, 59800);
+    assert_eq!(report.success_rate, Some(0.66));
+    assert_eq!(report.avg_response_ms, None);
+
+    let request = only_request(&server).await;
+    assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1"), ("time_zone", "Europe/Istanbul")]));
 }
 
 #[tokio::test]
@@ -87,6 +113,7 @@ async fn a_newer_api_does_not_break_reading() {
     newer["a_new_field"] = json!({ "nested": true });
     Mock::given(method("POST")).respond_with(ok(newer)).mount(&server).await;
 
-    let report = client(&server).reports().export(ExportReport::new(ReportType::Payments)).await.unwrap();
-    assert_eq!(report.r#type, ReportType::Unknown("payouts".into()));
+    let report =
+        client(&server).reports().export(ExportReportParams::new(ExportReportParamsType::Payments)).await.unwrap();
+    assert_eq!(report.r#type, ExportReportParamsType::Unknown("payouts".into()));
 }

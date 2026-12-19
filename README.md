@@ -8,9 +8,13 @@ The official Rust SDK for [HSRCPay](https://hsrcpay.com), the payment orchestrat
 subscriptions, invoices and webhooks with typed requests and responses, built-in retries and idempotency.
 
 - Typed parameters and responses for the whole v1 API a secret key can call.
-- One `Error` type, with the HTTP status, the API's error code and the request id.
-- Safe automatic retries with backoff; `Retry-After` is honored.
+- One `Error` type, with the HTTP status, the API's error type and code, and the request id.
+- Safe automatic retries with backoff; every `POST` carries an idempotency key, so a retry is applied once.
 - Async, on [reqwest](https://crates.io/crates/reqwest) and [tokio](https://crates.io/crates/tokio). No `unsafe`.
+
+This crate targets HSRCPay API version **2026-12-19**, sent as the `Hsrcpay-Version` header on every request. It
+follows [semantic versioning](https://semver.org); the API version is pinned per release, and moving to a newer API
+version is a new major version of the crate.
 
 ## Install
 
@@ -21,26 +25,37 @@ cargo add hsrcpay
 Rust 1.85 or newer. TLS uses rustls by default; for the platform's TLS library:
 
 ```toml
-hsrcpay = { version = "0.1", default-features = false, features = ["native-tls"] }
+hsrcpay = { version = "1", default-features = false, features = ["native-tls"] }
 ```
 
 ## Quick start
 
 ```rust
-use hsrcpay::payments::{Card, ConfirmPayment, CreatePayment, PaymentMethodInput};
+use hsrcpay::payments::{
+    ConfirmPaymentParams, ConfirmPaymentParamsPaymentMethod, ConfirmPaymentParamsPaymentMethod1,
+    ConfirmPaymentParamsPaymentMethod1Data, ConfirmPaymentParamsPaymentMethod1Data1,
+    ConfirmPaymentParamsPaymentMethod1Type, CreatePaymentParams,
+};
 use hsrcpay::{Client, Currency};
 
 #[tokio::main]
 async fn main() -> Result<(), hsrcpay::Error> {
-    let client = Client::new(std::env::var("HSRCPAY_API_KEY").unwrap_or_default())?;
+    // Reads the key from HSRCPAY_API_KEY.
+    let client = Client::from_env()?;
 
     // 25.00 USD: amounts are integers in minor units.
-    let payment = client.payments().create(CreatePayment::new().amount(2500).currency(Currency::Usd)).await?;
+    let payment = client.payments().create(CreatePaymentParams::new().amount(2500).currency(Currency::Usd)).await?;
 
-    let card = Card::new("Ada Lovelace", "4242424242424242", "12", "2030", "123");
+    let card = ConfirmPaymentParamsPaymentMethod1Data1::new("Ada Lovelace", "4242424242424242", "12", "2030").cvv("123");
+    let method = ConfirmPaymentParamsPaymentMethod::ConfirmPaymentParamsPaymentMethod1(
+        ConfirmPaymentParamsPaymentMethod1::new(
+            ConfirmPaymentParamsPaymentMethod1Type::Card,
+            ConfirmPaymentParamsPaymentMethod1Data::ConfirmPaymentParamsPaymentMethod1Data1(card),
+        ),
+    );
     let confirmed = client
         .payments()
-        .confirm(&payment.id, ConfirmPayment::new(PaymentMethodInput::card(card)))
+        .confirm(&payment.id, ConfirmPaymentParams::new(method))
         .idempotency_key(format!("confirm-{}", payment.id))
         .await?;
 
@@ -56,7 +71,7 @@ A key that contains `_test_` works in the sandbox; there is no separate environm
 | Client | Key | Where | What it can do |
 | --- | --- | --- | --- |
 | `Client` | secret, `sk_...` | your server | everything below |
-| `PublicClient` | publishable, `pk_...` | a browser or app, through your code | read and confirm a payment, and the hosted checkout steps of a session token |
+| `PublicClient` | publishable, `pk_...` | a browser or app, through your code | read, confirm and list the methods of a payment; read a checkout session by its token, set its amount and prepare it |
 
 ```rust
 use std::time::Duration;
@@ -67,32 +82,58 @@ let client = hsrcpay::Client::builder("sk_test_...")
     .build()?;
 ```
 
+A client is cheap to clone; every clone shares one connection pool.
+
 ## Resources
 
 | Area | Accessors on `Client` |
 | --- | --- |
 | Payments | `payments()`, `charges()`, `refunds()`, `transactions()`, `disputes()` |
-| Routing | `routing_plans()`, `routing_policy()`, `payment_providers()`, `payment_provider_configs()` |
-| Customers | `customers()` with `addresses()`, `credits()`, `entitlements()`; `payment_methods()`, `entitlements()` |
+| Routing | `routing_plans()`, `routing_policy()` with `draft()`, `versions()` and `test_cases()`; `payment_providers()`, `payment_provider_configs()` with `fee_rules()` |
+| Customers | `customers()` with `addresses()`, `pending_invoice_items()`, `credits()` and `entitlements()` (with `grants()` and `credit_ledger()`); `payment_methods()`; `entitlements()` |
 | Catalog | `products()` with `prices()` and `features()`; `prices()`, `features()` |
 | Checkout | `checkout_sessions()`, `payment_links()` |
-| Billing | `subscriptions()`, `invoices()`, `billing_settings()`, `meters()`, `meter_events()` |
-| Account | `account()`, `webhooks()`, `reports()`, `search()` |
+| Billing | `subscriptions()` with `changes()`, `invoices()` with `lines()`, `billing_settings()`, `meters()`, `meter_events()` |
+| Account | `account()` with `settings()` and `activity()`; `webhooks()` with `deliveries()`; `reports()`, `search()` |
 
-Every method returns a `Call`. Await it, or adjust that one call first:
+`PublicClient` has `payments()` and `checkout_sessions()`, with only the calls a publishable key may make.
+
+Every method takes its parameters as a `...Params` struct: build it with `::new(..)` (required fields) and chained
+setters. Every method returns a `Call`. Await it, or adjust that one call first:
 
 ```rust
-let payment = client.payments().retrieve("pmt_...").timeout(Duration::from_secs(5)).max_retries(0).await?;
+use std::time::Duration;
+use hsrcpay::payments::RetrievePaymentParams;
+
+let payment = client
+    .payments()
+    .retrieve("pmt_...", RetrievePaymentParams::new().include_charges(true))
+    .timeout(Duration::from_secs(5))
+    .max_retries(0)
+    .await?;
 ```
 
-Lists return a `Page<T>` with `data`, `total`, `page`, `limit`, `pages` and `has_next()`.
+Lists return a `Page<T>` with `data`, `total`, `page`, `limit`, `pages` and `has_next()`; `.paginate()` walks every
+page:
+
+```rust
+use hsrcpay::customers::ListCustomersParams;
+
+let mut customers = client.customers().list(ListCustomersParams::new()).paginate();
+while let Some(customer) = customers.next().await {
+    println!("{}", customer?.id);
+}
+```
+
+`.with_response()` also returns the HTTP status, the headers and the request id.
 
 ## Errors
 
 ```rust
 use hsrcpay::ErrorKind;
+use hsrcpay::payments::RetrievePaymentParams;
 
-match client.payments().retrieve("pmt_...").await {
+match client.payments().retrieve("pmt_...", RetrievePaymentParams::new()).await {
     Ok(payment) => println!("{}", payment.status),
     Err(error) if error.kind() == ErrorKind::NotFound => println!("no such payment"),
     Err(error) if error.is_retryable() => println!("try again later: {error}"),
@@ -103,35 +144,39 @@ match client.payments().retrieve("pmt_...").await {
 }
 ```
 
-A declined card is not an error: `confirm` succeeds and `confirm_result.ok` is `false`.
+An API error is `Error::Api(ApiError)` with `status`, `message`, `type`, `error_code`, `param` and `request_id`, read
+from `{ "error": { "type", "code", "message", "param", "request_id" } }`. A declined card is not an error: `confirm`
+succeeds and `confirm_result.ok` is `false`.
 
 ## Retries and idempotency
 
 A call that fails on the network, times out, or is answered with `429`, `502`, `503` or `504` is sent again with
 exponential backoff (2 retries by default) when repeating it cannot have a second effect:
 
-- every `GET`, `PUT` and `DELETE`, except saving a routing policy, which writes a new version each time;
-- `payments().confirm(..)` when you give it an `.idempotency_key(..)`. The API honors the key on this endpoint
-  only, so a repeated confirm never charges twice.
+- every `GET`, `PUT` and `DELETE`, except saving the routing policy draft, which writes a new revision each time;
+- every `POST`. The SDK sends an `Idempotency-Key` (`hsrc_` and a random UUID) with each `POST` and keeps the same key
+  for every attempt, so the API applies the call once. Pass `.idempotency_key(..)` to use your own key, for example
+  an order id, so that a repeat from your side is applied once too.
 
-Every other `POST` and `PATCH` is sent once. When the API asks to wait longer than 8 seconds (`Retry-After`), the
-call returns the error at once, with the wait in `ApiError::retry_after`.
+`PATCH` calls are sent once. When the API asks to wait longer than 8 seconds (`Retry-After`), the call returns the
+error at once, with the wait in `ApiError::retry_after`.
 
 ## Webhooks
 
 Verify a delivery on the exact bytes you received, before any JSON parsing:
 
 ```rust
-use hsrcpay::webhooks::{SIGNATURE_HEADER, construct_event};
+use hsrcpay::webhooks::{WebhookEvent, construct_event};
 
-// `body` is the raw request body, `signature` the value of the `X-Hsrcpay-Signature` header.
-let event = construct_event(body, signature, &webhook_secret)?;
-if event.event == "payment.succeeded" {
-    println!("payment {} succeeded", event.metadata.subject_id);
-}
+// `body` is the raw request body, `signature` the value of the `Hsrcpay-Signature` header
+// (or `X-Hsrcpay-Signature`), `None` when it is missing.
+let event: WebhookEvent = construct_event(body, signature, &[webhook_secret], None)?;
+println!("event {}: {}", event.id, event.data);
 ```
 
-The scheme has no timestamp, so deduplicate on `event.id`.
+`t=<unix>,v1=<hex>` signatures are accepted up to 5 minutes old (pass a `Duration` to change that); the older
+`sha256=<hex>` form is accepted too. Pass several secrets while you rotate one. Deduplicate on `event.id`: it stays the
+same when a delivery is retried. `WebhookEvent<T>` parses `data` into your own type.
 
 ## Compatibility
 

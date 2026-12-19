@@ -1,18 +1,17 @@
 use hsrcpay::entitlements::{
-    AdjustCreditLedger, CheckEntitlement, CreateEntitlementGrant, CreditLedgerEntryType, EntitlementCheckCode,
-    EntitlementSourceType, EntitlementUsage, EntitlementWarning, GrantMode, ListActiveEntitlements, ListCreditLedger,
-    ListEntitlementGrants, RevokeEntitlementGrant,
+    AdjustCreditLedgerParams, CreateEntitlementGrantParams, CreateEntitlementGrantParamsValue,
+    CreateEntitlementGrantParamsValueCapacity, CreateEntitlementGrantParamsValueCapacityLimit, CreditLedgerEntryType,
+    CustomerEntitlementScopeParams, EntitlementCheckParams, EntitlementCheckResultCode, EntitlementCheckResultUsage,
+    EntitlementCheckResultWarning, EntitlementGrantMode, ListCreditLedgerParams, ListEntitlementGrantsParams,
+    ResolvedEntitlementEffective, ResolvedEntitlementEffectiveCapacityLimit, ResolvedEntitlementFeatureAggregation,
+    ResolvedEntitlementFeatureType, ResolvedEntitlementSourceType, RevokeEntitlementGrantParams,
 };
-use hsrcpay::features::{CapacityEntitlement, EntitlementValue};
+use hsrcpay::routing_policy::RoutingPolicyVersionStatus;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-use crate::common::{body, client, created, ok, only_request, page, query};
-
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
-}
+use crate::common::{assert_generated_idempotency_key, body, client, created, ok, only_request, page, pairs, query};
 
 fn grant() -> Value {
     json!({
@@ -74,6 +73,10 @@ fn active() -> Value {
     })
 }
 
+fn capacity(limit: i64) -> ResolvedEntitlementEffectiveCapacityLimit {
+    ResolvedEntitlementEffectiveCapacityLimit::Integer(limit)
+}
+
 #[tokio::test]
 async fn check_sends_the_body_and_the_account() {
     let server = MockServer::start().await;
@@ -88,20 +91,24 @@ async fn check_sends_the_body_and_the_account() {
         .mount(&server)
         .await;
 
-    let params = CheckEntitlement::new("ai-credits")
+    let params = EntitlementCheckParams::new("ai-credits")
         .account_id("acc_test_1")
-        .customer_external_reference("crm-1042")
-        .quantity(25u64)
+        .customer_external_reference(Some("crm-1042".into()))
+        .quantity(25)
         .consume(true)
-        .idempotency_key("job-8f2c");
+        .idempotency_key(Some("job-8f2c".into()));
     let result = client(&server).entitlements().check(params).await.unwrap();
     assert!(result.allowed);
     assert_eq!(result.code, None);
-    assert_eq!(result.usage, Some(EntitlementUsage::Decimal("975".into())));
-    assert_eq!(result.warning, Some(EntitlementWarning::NearLimit));
-    assert!(matches!(result.effective, Some(EntitlementValue::Credit(_))));
+    assert_eq!(result.usage, Some(EntitlementCheckResultUsage::String("975".into())));
+    assert_eq!(result.warning, Some(EntitlementCheckResultWarning::NearLimit));
+    match result.effective {
+        Some(ResolvedEntitlementEffective::Credit(credit)) => assert_eq!(credit.amount, "1000"),
+        other => panic!("unexpected {other:?}"),
+    }
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(query(&request), pairs(&[("account_id", "acc_test_1")]));
     assert_eq!(
         body(&request),
@@ -128,15 +135,19 @@ async fn check_reads_a_denial() {
         .mount(&server)
         .await;
 
-    let result = client(&server)
-        .entitlements()
-        .check(CheckEntitlement::new("seats").customer_id("cus_test_1").current_usage(5u64))
-        .await
-        .unwrap();
+    let params = EntitlementCheckParams::new("seats").customer_id(Some("cus_test_1".into())).current_usage(Some(5));
+    let result = client(&server).entitlements().check(params).await.unwrap();
     assert!(!result.allowed);
-    assert_eq!(result.code, Some(EntitlementCheckCode::LimitReached));
-    assert_eq!(result.usage, Some(EntitlementUsage::Count(5)));
-    assert!(query(&only_request(&server).await).is_empty());
+    assert_eq!(result.code, Some(EntitlementCheckResultCode::LimitReached));
+    assert_eq!(result.usage, Some(EntitlementCheckResultUsage::Number(5.0)));
+    match result.effective {
+        Some(ResolvedEntitlementEffective::Capacity(value)) => assert_eq!(value.limit, capacity(5)),
+        other => panic!("unexpected {other:?}"),
+    }
+
+    let request = only_request(&server).await;
+    assert!(query(&request).is_empty());
+    assert_eq!(body(&request), json!({ "lookup_key": "seats", "customer_id": "cus_test_1", "current_usage": 5 }));
 }
 
 #[tokio::test]
@@ -148,15 +159,27 @@ async fn active_reads_the_resolved_entitlements() {
         .mount(&server)
         .await;
 
-    let active = client(&server).customers().entitlements().active("cus_test_1").await.unwrap();
-    assert_eq!(active[0].feature.lookup_key, "seats");
-    assert_eq!(active[0].effective, EntitlementValue::Capacity(CapacityEntitlement::new(50u64)));
-    assert_eq!(active[0].sources[0].r#type, EntitlementSourceType::Grant);
+    let active = client(&server)
+        .customers()
+        .entitlements()
+        .active("cus_test_1", CustomerEntitlementScopeParams::new())
+        .await
+        .unwrap();
+    let feature = &active[0].feature;
+    assert_eq!(feature.lookup_key, "seats");
+    assert_eq!(feature.r#type, ResolvedEntitlementFeatureType::Capacity);
+    assert_eq!(feature.aggregation, ResolvedEntitlementFeatureAggregation::Sum);
+    assert_eq!(feature.status, RoutingPolicyVersionStatus::Active);
+    match &active[0].effective {
+        ResolvedEntitlementEffective::Capacity(value) => assert_eq!(value.limit, capacity(50)),
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_eq!(active[0].sources[0].r#type, ResolvedEntitlementSourceType::Grant);
     assert!(query(&only_request(&server).await).is_empty());
 }
 
 #[tokio::test]
-async fn active_with_sends_the_account() {
+async fn active_sends_the_account() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/customers/cus_test_1/active-entitlements"))
@@ -167,7 +190,7 @@ async fn active_with_sends_the_account() {
     let active = client(&server)
         .customers()
         .entitlements()
-        .active_with("cus_test_1", ListActiveEntitlements::new().account_id("acc_test_1"))
+        .active("cus_test_1", CustomerEntitlementScopeParams::new().account_id("acc_test_1"))
         .await
         .unwrap();
     assert!(active.is_empty());
@@ -175,7 +198,7 @@ async fn active_with_sends_the_account() {
 }
 
 #[tokio::test]
-async fn grants_list_sends_the_page() {
+async fn grants_list_sends_the_account() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/customers/cus_test_1/entitlement-grants"))
@@ -187,12 +210,12 @@ async fn grants_list_sends_the_page() {
         .customers()
         .entitlements()
         .grants()
-        .list("cus_test_1", ListEntitlementGrants::new().limit(5u32))
+        .list("cus_test_1", ListEntitlementGrantsParams::new().account_id("acc_test_1"))
         .await
         .unwrap();
-    assert_eq!(grants.data[0].mode, GrantMode::Replace);
+    assert_eq!(grants.data[0].mode, EntitlementGrantMode::Replace);
     assert_eq!(grants.data[0].expires_at, None);
-    assert_eq!(query(&only_request(&server).await), pairs(&[("limit", "5")]));
+    assert_eq!(query(&only_request(&server).await), pairs(&[("account_id", "acc_test_1")]));
 }
 
 #[tokio::test]
@@ -204,18 +227,21 @@ async fn grants_create_sends_the_value() {
         .mount(&server)
         .await;
 
-    let params =
-        CreateEntitlementGrant::new("feat_test_1", EntitlementValue::Capacity(CapacityEntitlement::new(50u64)))
-            .account_id("acc_test_1")
-            .mode(GrantMode::Replace)
-            .reason("Enterprise deal")
-            .expires_at("2027-12-31T00:00:00Z");
+    let value = CreateEntitlementGrantParamsValue::Capacity(CreateEntitlementGrantParamsValueCapacity::new(
+        CreateEntitlementGrantParamsValueCapacityLimit::Integer(50),
+    ));
+    let params = CreateEntitlementGrantParams::new("feat_test_1", value)
+        .account_id("acc_test_1")
+        .mode(EntitlementGrantMode::Replace)
+        .reason(Some("Enterprise deal".into()))
+        .expires_at(Some("2027-12-31T00:00:00Z".into()));
     let grant = client(&server).customers().entitlements().grants().create("cus_test_1", params).await.unwrap();
     assert_eq!(grant.id, "grant_test_1");
-    assert_eq!(grant.value, EntitlementValue::Capacity(CapacityEntitlement::new(50u64)));
+    assert!(matches!(grant.value, ResolvedEntitlementEffective::Capacity(ref value) if value.limit == capacity(50)));
     assert_eq!(grant.reason.as_deref(), Some("Enterprise deal"));
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(query(&request), pairs(&[("account_id", "acc_test_1")]));
     assert_eq!(
         body(&request),
@@ -230,7 +256,7 @@ async fn grants_create_sends_the_value() {
 }
 
 #[tokio::test]
-async fn grants_revoke_sends_a_delete() {
+async fn grants_revoke_sends_a_delete_and_reads_the_grant() {
     let server = MockServer::start().await;
     let mut revoked = grant();
     revoked["expires_at"] = json!("2026-06-14T00:00:00.000Z");
@@ -240,27 +266,14 @@ async fn grants_revoke_sends_a_delete() {
         .mount(&server)
         .await;
 
-    let grant = client(&server).customers().entitlements().grants().revoke("cus_test_1", "grant_test_1").await.unwrap();
-    assert_eq!(grant.expires_at.as_deref(), Some("2026-06-14T00:00:00.000Z"));
-    assert!(query(&only_request(&server).await).is_empty());
-}
-
-#[tokio::test]
-async fn grants_revoke_with_sends_the_account() {
-    let server = MockServer::start().await;
-    Mock::given(method("DELETE"))
-        .and(path("/v1/customers/cus_test_1/entitlement-grants/grant_test_1"))
-        .respond_with(ok(grant()))
-        .mount(&server)
-        .await;
-
-    client(&server)
+    let grant = client(&server)
         .customers()
         .entitlements()
         .grants()
-        .revoke_with("cus_test_1", "grant_test_1", RevokeEntitlementGrant::new().account_id("acc_test_1"))
+        .revoke("cus_test_1", "grant_test_1", RevokeEntitlementGrantParams::new().account_id("acc_test_1"))
         .await
         .unwrap();
+    assert_eq!(grant.expires_at.as_deref(), Some("2026-06-14T00:00:00.000Z"));
     assert_eq!(query(&only_request(&server).await), pairs(&[("account_id", "acc_test_1")]));
 }
 
@@ -277,7 +290,7 @@ async fn credit_ledger_list_sends_the_filters() {
         .customers()
         .entitlements()
         .credit_ledger()
-        .list("cus_test_1", ListCreditLedger::new().feature("ai-credits").limit(50u32))
+        .list("cus_test_1", ListCreditLedgerParams::new().feature("ai-credits"))
         .await
         .unwrap();
     let entry = &entries.data[0];
@@ -286,7 +299,7 @@ async fn credit_ledger_list_sends_the_filters() {
     assert_eq!(entry.source_id.as_deref(), Some("cle_test_0"));
     assert_eq!(entry.period_start, None);
 
-    assert_eq!(query(&only_request(&server).await), pairs(&[("feature", "ai-credits"), ("limit", "50")]));
+    assert_eq!(query(&only_request(&server).await), pairs(&[("feature", "ai-credits")]));
 }
 
 #[tokio::test]
@@ -308,7 +321,7 @@ async fn credit_ledger_adjust_sends_the_adjustment() {
         .mount(&server)
         .await;
 
-    let params = AdjustCreditLedger::new("ai-credits", "250", "Goodwill credit for the outage", "sup-311-credit")
+    let params = AdjustCreditLedgerParams::new("ai-credits", "250", "Goodwill credit for the outage", "sup-311-credit")
         .account_id("acc_test_1");
     let adjustment =
         client(&server).customers().entitlements().credit_ledger().adjust("cus_test_1", params).await.unwrap();
@@ -317,6 +330,7 @@ async fn credit_ledger_adjust_sends_the_adjustment() {
     assert_eq!(adjustment.entries[0].source_id, None);
 
     let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
     assert_eq!(query(&request), pairs(&[("account_id", "acc_test_1")]));
     assert_eq!(
         body(&request),
@@ -335,6 +349,7 @@ async fn a_newer_api_does_not_break_reading() {
     let mut newer = active();
     newer["sources"][0]["type"] = json!("promotion");
     newer["sources"][0]["weight"] = json!(2);
+    newer["effective"] = json!({ "type": "tiered", "levels": [1, 2] });
     newer["a_new_field"] = json!({ "nested": true });
     Mock::given(method("GET"))
         .and(path("/v1/customers/cus_test_1/active-entitlements"))
@@ -343,22 +358,21 @@ async fn a_newer_api_does_not_break_reading() {
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/entitlements/check"))
-        .respond_with(ok(json!({
-            "allowed": false,
-            "code": "suspended",
-            "effective": null,
-            "usage": { "used": 1 },
-            "warning": "throttled",
-        })))
+        .respond_with(ok(json!({ "allowed": false, "code": "suspended", "effective": null, "warning": "throttled" })))
         .mount(&server)
         .await;
 
-    let active = client(&server).customers().entitlements().active("cus_test_1").await.unwrap();
-    assert_eq!(active[0].sources[0].r#type, EntitlementSourceType::Unknown("promotion".into()));
+    let active = client(&server)
+        .customers()
+        .entitlements()
+        .active("cus_test_1", CustomerEntitlementScopeParams::new())
+        .await
+        .unwrap();
+    assert_eq!(active[0].sources[0].r#type, ResolvedEntitlementSourceType::Unknown("promotion".into()));
+    assert_eq!(active[0].effective, ResolvedEntitlementEffective::Unknown);
 
-    let result =
-        client(&server).entitlements().check(CheckEntitlement::new("seats").customer_id("cus_test_1")).await.unwrap();
-    assert_eq!(result.code, Some(EntitlementCheckCode::Unknown("suspended".into())));
-    assert_eq!(result.usage, Some(EntitlementUsage::Other(json!({ "used": 1 }))));
-    assert_eq!(result.warning, Some(EntitlementWarning::Unknown("throttled".into())));
+    let params = EntitlementCheckParams::new("seats").customer_id(Some("cus_test_1".into()));
+    let result = client(&server).entitlements().check(params).await.unwrap();
+    assert_eq!(result.code, Some(EntitlementCheckResultCode::Unknown("suspended".into())));
+    assert_eq!(result.warning, Some(EntitlementCheckResultWarning::Unknown("throttled".into())));
 }
