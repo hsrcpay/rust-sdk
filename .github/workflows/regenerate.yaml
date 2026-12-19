@@ -1,0 +1,116 @@
+name: Regenerate SDK
+
+# Regenerates the SDK from the HSRCPay OpenAPI document with sdkgen and opens (or updates) one pull request on the
+# branch sdkgen/regenerate. Merging it lets release-please open the release pull request; merging that publishes.
+#
+# Versioning: the package keeps semantic versions; the HSRCPay API version (a date, sent as Hsrcpay-Version) is pinned
+# in sdkgen.yaml. When the spec's info.x-hsrcpay-api-version moves, this workflow pins the new date and titles the pull
+# request `feat!:` with a BREAKING CHANGE footer, so release-please makes the next major version.
+#
+# Pull requests opened with GITHUB_TOKEN do not start other workflows, so CI would not run on them. Set the secret
+# SDKGEN_PR_TOKEN (a fine-grained token with contents and pull-requests write on this repository) to get CI on them;
+# this job runs the same checks either way and writes the result into the pull request.
+on:
+  workflow_dispatch:
+    inputs:
+      spec:
+        description: OpenAPI document URL. Default, the HSRCPAY_OPENAPI_URL variable, else the production API.
+        required: false
+        default: ""
+  repository_dispatch:
+    types: [openapi-updated]
+  schedule:
+    - cron: "0 5 * * *" # every day
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: regenerate
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the OpenAPI document and pin its API version
+        id: spec
+        env:
+          SPEC_URL: ${{ inputs.spec || github.event.client_payload.spec || vars.HSRCPAY_OPENAPI_URL || 'https://api.hsrcpay.com/v1/openapi/json' }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/openapi.json" "$SPEC_URL"
+          new=$(jq -r '.info["x-hsrcpay-api-version"] // .info.version' "$RUNNER_TEMP/openapi.json")
+          old=$(sed -nE 's/^api_version: \{ header: Hsrcpay-Version, value: "([^"]+)" \}$/\1/p' sdkgen.yaml)
+          if [[ ! "$new" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then echo "::error::The spec has no API version date (got '$new')"; exit 1; fi
+          if [[ -z "$old" ]]; then echo "::error::sdkgen.yaml has no pinned api_version line"; exit 1; fi
+          if [[ "$new" != "$old" ]]; then
+            sed -i -E "s/^(api_version: \{ header: Hsrcpay-Version, value: \")[^\"]+(\" \})$/\1${new}\2/" sdkgen.yaml
+            breaking=true
+          else
+            breaking=false
+          fi
+          { echo "old=$old"; echo "new=$new"; echo "breaking=$breaking"; } >> "$GITHUB_OUTPUT"
+
+      - id: sdkgen
+        uses: hsrcpay/sdk-generator@v0
+        with:
+          spec: ${{ runner.temp }}/openapi.json
+          targets: rust
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      # Refreshes Cargo.lock when the generated Cargo.toml changed, then runs what CI runs.
+      - name: Verify
+        id: verify
+        continue-on-error: true
+        run: |
+          cargo metadata --format-version 1 > /dev/null
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+      - name: Describe the change
+        id: describe
+        env:
+          OLD: ${{ steps.spec.outputs.old }}
+          NEW: ${{ steps.spec.outputs.new }}
+          BREAKING: ${{ steps.spec.outputs.breaking }}
+          VERIFY: ${{ steps.verify.outcome }}
+          SDKGEN: ${{ steps.sdkgen.outputs.version }}
+        run: |
+          if [[ "$BREAKING" == true ]]; then
+            title="feat!: HSRCPay API $NEW"
+            footer="BREAKING CHANGE: the SDK now sends Hsrcpay-Version: $NEW (was $OLD)."
+          else
+            title="feat: regenerate from the HSRCPay API $NEW"
+            footer=""
+          fi
+          if [[ "$VERIFY" == success ]]; then checks="passed"; else checks="FAILED, see the workflow run"; fi
+          {
+            echo "title=$title"
+            echo "message<<EOF"; echo "$title"; [[ -n "$footer" ]] && { echo; echo "$footer"; }; echo "EOF"
+            echo "body<<EOF"
+            echo "Regenerated with sdkgen $SDKGEN from the HSRCPay OpenAPI document."
+            echo
+            echo "- API version: \`$NEW\`$([[ "$BREAKING" == true ]] && echo " (was \`$OLD\`, breaking: next major version)")"
+            echo "- Checks in the regenerate job: $checks"
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            [[ -n "$footer" ]] && { echo; echo "$footer"; }
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.SDKGEN_PR_TOKEN || github.token }}
+          branch: sdkgen/regenerate
+          delete-branch: true
+          title: ${{ steps.describe.outputs.title }}
+          commit-message: ${{ steps.describe.outputs.message }}
+          body: ${{ steps.describe.outputs.body }}
+          labels: sdkgen
