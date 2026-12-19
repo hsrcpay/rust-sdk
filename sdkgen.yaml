@@ -5,7 +5,7 @@
 #
 #   HSRCPAY_OPENAPI=../hsrcpay/apps/homepage/openapi/v1.json sdkgen generate
 version: 1
-spec: ${HSRCPAY_OPENAPI:-https://api.hsrcpay.com/v1/openapi/json}
+spec: ${HSRCPAY_OPENAPI:-https://api.hsrcpay.com/openapi/json}
 
 project:
   name: HSRCPay
