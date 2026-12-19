@@ -66,7 +66,7 @@ OpenAPI spec ──► Regenerate SDK ──► PR "feat: …" ──merge──
 
 | Setting | Where | Meaning |
 |---|---|---|
-| `HSRCPAY_OPENAPI_URL` | repository variable, optional | Spec URL. Default `https://api.hsrcpay.com/v1/openapi/json` |
+| `HSRCPAY_OPENAPI_URL` | repository variable, optional | Spec URL. Default `https://api.hsrcpay.com/openapi/json` |
 | `SDKGEN_PR_TOKEN` | repository secret, optional | Token that opens the pull request, so CI runs on it |
 
 ## API version and package version
