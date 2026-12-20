@@ -101,8 +101,9 @@ A client is cheap to clone; every clone shares one connection pool.
 `payments()` also has `prepare` (take the card once: card and risk facts, installment counts, a dry run of the route),
 `preparations().retrieve` and `r#continue` (after the browser ran a `client_confirm` next action). Confirm takes
 exactly one of `payment_method` and `preparation_id`. Raw card data needs the account capability
-`payments.server_card_data`; from a publishable key it is accepted only on HSRCPay's own card entry pages, so
-`PublicClient` has no `prepare`. The server-sent event streams (`GET /v1/payments/{id}/events`,
+`payments.server_card_data`; from a publishable key it is accepted only on HSRCPay's own card entry pages and the
+account's registered card entry origins (merchant form mode), so `PublicClient` has `prepare` but no
+`preparations()`. The server-sent event streams (`GET /v1/payments/{id}/events`,
 `GET /v1/checkout-sessions/token/{token}/events`) are not in the SDK.
 
 Every method takes its parameters as a `...Params` struct: build it with `::new(..)` (required fields) and chained
