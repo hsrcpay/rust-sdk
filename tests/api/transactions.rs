@@ -1,6 +1,8 @@
 use hsrcpay::Currency;
 use hsrcpay::payments::{CreatePaymentParamsPreferencesMethodKind, PaymentStatus};
-use hsrcpay::transactions::{TransactionPaymentMethodDetails, TransactionPaymentMethodStatus};
+use hsrcpay::transactions::{
+    TransactionPaymentMethodDetails, TransactionPaymentMethodStatus, TransactionPaymentMethodUsage,
+};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
@@ -27,7 +29,7 @@ fn transaction() -> Value {
         "payment_methods": [{
             "object": "payment_method", "id": "pm_test_1", "account_id": "acc_test_1", "customer_id": "cus_test_1",
             "kind": "card", "method_key": "card:visa", "display_brand": "visa", "display_suffix": "4242",
-            "status": "ACTIVE", "is_guest": false, "country": "US",
+            "status": "CONSUMED", "usage": "single_use", "country": "US",
             "details": { "brand": "visa", "acceptance_networks": ["visa"], "exp_month": 12, "exp_year": 2030 },
             "metadata": {}, "deleted": false,
             "created_at": "2026-06-13T09:09:18.120Z", "updated_at": "2026-06-13T09:09:18.120Z",
@@ -56,7 +58,8 @@ async fn retrieve_reads_the_context_of_a_payment() {
     assert_eq!(transaction.payment.routing_origin.as_deref(), Some("AUTOPILOT"));
     let method = &transaction.payment_methods[0];
     assert_eq!(method.kind, CreatePaymentParamsPreferencesMethodKind::Card);
-    assert_eq!(method.status, TransactionPaymentMethodStatus::Active);
+    assert_eq!(method.status, TransactionPaymentMethodStatus::Consumed);
+    assert_eq!(method.usage, TransactionPaymentMethodUsage::SingleUse);
     assert_eq!(method.display_suffix.as_deref(), Some("4242"));
     let TransactionPaymentMethodDetails::TransactionPaymentMethodDetails1(card) = &method.details else {
         panic!("expected card details");

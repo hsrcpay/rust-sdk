@@ -36,6 +36,18 @@ string_enum! {
         Active = "ACTIVE",
         /// `INACTIVE`.
         Inactive = "INACTIVE",
+        /// `CONSUMED`.
+        Consumed = "CONSUMED",
+    }
+}
+
+string_enum! {
+    /// Values of `TransactionPaymentMethodUsage`.
+    pub enum TransactionPaymentMethodUsage {
+        /// `single_use`.
+        SingleUse = "single_use",
+        /// `saved`.
+        Saved = "saved",
     }
 }
 
@@ -148,16 +160,10 @@ pub struct TransactionPaymentMethod {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_suffix: Option<String>,
     pub status: TransactionPaymentMethodStatus,
-    pub is_guest: bool,
+    pub usage: TransactionPaymentMethodUsage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
     pub details: TransactionPaymentMethodDetails,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub save_preference: Option<std::collections::BTreeMap<String, serde_json::Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fingerprint: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub second_fingerprint: Option<String>,
     pub metadata: crate::types::Metadata,
     pub deleted: bool,
     pub created_at: String,

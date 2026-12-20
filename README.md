@@ -71,7 +71,7 @@ A key that contains `_test_` works in the sandbox; there is no separate environm
 | Client | Key | Where | What it can do |
 | --- | --- | --- | --- |
 | `Client` | secret, `sk_...` | your server | everything below |
-| `PublicClient` | publishable, `pk_...` | a browser or app, through your code | read, confirm, continue and list the methods of a payment; read a checkout session by its token, set its amount and prepare it |
+| `PublicClient` | publishable, `pk_...` | a browser or app, through your code | read, prepare (from the account's registered card entry origins only), confirm, continue and list the methods of a payment; read a checkout session by its token, set its amount and prepare it |
 
 ```rust
 use std::time::Duration;

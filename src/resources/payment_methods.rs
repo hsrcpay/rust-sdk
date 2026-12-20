@@ -86,40 +86,27 @@ pub struct PaymentMethod {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_suffix: Option<String>,
     pub status: crate::resources::transactions::TransactionPaymentMethodStatus,
-    pub is_guest: bool,
+    /// `single_use`: one card entry, never pays again. `saved`: the customer's method, pays again.
+    pub usage: crate::resources::transactions::TransactionPaymentMethodUsage,
+    /// Saved method: the single use method it was saved from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_from_id: Option<String>,
+    /// ISO-8601 encoded timestamp string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
     /// Kind specific fields, never secrets.
     pub details: crate::resources::transactions::TransactionPaymentMethodDetails,
-    /// JSON from `payment_methods.save_preference` (e.g. requested, affected, planned, failed).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub save_preference: Option<PaymentMethodSavePreference>,
+    /// Same instrument in this account, same value. Another account sees another value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub second_fingerprint: Option<String>,
     pub metadata: crate::types::Metadata,
     pub deleted: bool,
     /// ISO-8601 encoded timestamp string.
     pub created_at: String,
     /// ISO-8601 encoded timestamp string.
     pub updated_at: String,
-}
-
-/// JSON from `payment_methods.save_preference` (e.g. requested, affected, planned, failed).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct PaymentMethodSavePreference {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub affected: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub planned: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failed: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
 }
 
 /// `ListPaymentMethodsParams`.

@@ -152,6 +152,13 @@ impl<'a> PublicPayments<'a> {
         Call::data(self.http, Request::get(&["v1", "payments", payment_id]).query(&params))
     }
 
+    /// Caches the card in the vault for this payment and answers its card facts, risk facts, installment counts and a dry run of the route. The payment does not change. Confirm with `preparation_id`; the preparation lives as long as the card cache (`expires_at`). Errors: `403 server_card_data_not_enabled`, `403 card_entry_origin_refused`.
+    ///
+    /// `POST /v1/payments/{id}/prepare`
+    pub fn prepare(&self, payment_id: &str, params: PreparePaymentParams) -> Call<PaymentPreparation> {
+        Call::data(self.http, Request::post(&["v1", "payments", payment_id, "prepare"]).json(&params).idempotent())
+    }
+
     /// Confirms the payment with the given method or preparation and optional routing hints. Returns `data.payment` (updated DTO) and `data.confirmResult` (orchestrator summary). A `client_confirm` next action is run in the browser, then `POST /v1/payments/:id/continue`. Errors: `403 server_card_data_not_enabled` (raw card from a server credential without the capability), `403 card_entry_origin_refused` (raw card from a browser credential outside our card entry origins), `404 payment_preparation_not_found`, `409 payment_preparation_expired` (used or past `expires_at`), `409 payment_preparation_payment_mismatch`.
     ///
     /// `POST /v1/payments/{id}/confirm`
@@ -464,6 +471,24 @@ string_enum! {
         Domestic = "domestic",
         /// `international`.
         International = "international",
+    }
+}
+
+string_enum! {
+    /// How the card entered: `elements` (hsrcpay Elements iframe), `checkout` (hsrcpay checkout), `dashboard` (virtual terminal), `merchant_form` (the merchant's own form on a registered card entry origin), `mobile_app` (hsrcpay mobile app), `server` (a server credential).
+    pub enum PaymentPreparationRiskEntry {
+        /// `elements`.
+        Elements = "elements",
+        /// `checkout`.
+        Checkout = "checkout",
+        /// `dashboard`.
+        Dashboard = "dashboard",
+        /// `merchant_form`.
+        MerchantForm = "merchant_form",
+        /// `mobile_app`.
+        MobileApp = "mobile_app",
+        /// `server`.
+        Server = "server",
     }
 }
 
@@ -1838,7 +1863,7 @@ pub struct PaymentPreparation {
     pub source: PaymentPreparationSource,
     /// What is known about the card from its BIN and entry.
     pub card: PaymentPreparationCard,
-    /// Card country against the request IP country; null when one is unknown.
+    /// Card country against the request IP country (null when one is unknown), and how the card entered.
     pub risk: PaymentPreparationRisk,
     pub options: PaymentPreparationOptions,
     /// Dry run of the route; nothing is charged.
@@ -1879,7 +1904,7 @@ pub struct PaymentPreparationCard {
     pub exp_year: Option<f64>,
 }
 
-/// Card country against the request IP country; null when one is unknown.
+/// Card country against the request IP country (null when one is unknown), and how the card entered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PaymentPreparationRisk {
@@ -1889,6 +1914,11 @@ pub struct PaymentPreparationRisk {
     pub ip_country: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country_match: Option<bool>,
+    /// How the card entered: `elements` (hsrcpay Elements iframe), `checkout` (hsrcpay checkout), `dashboard` (virtual terminal), `merchant_form` (the merchant's own form on a registered card entry origin), `mobile_app` (hsrcpay mobile app), `server` (a server credential).
+    pub entry: PaymentPreparationRiskEntry,
+    /// The request origin the card came from (`https://host[:port]`); null for `server` and `mobile_app`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_origin: Option<String>,
 }
 
 /// `PaymentPreparationOptions`.

@@ -5,7 +5,7 @@ use hsrcpay::payment_methods::{
 use hsrcpay::payments::{ConfirmPaymentParamsPaymentMethod1Data2Brand, CreatePaymentParamsPreferencesMethodKind};
 use hsrcpay::transactions::{
     TransactionPaymentMethodDetails, TransactionPaymentMethodDetails1Brand, TransactionPaymentMethodDetails1Funding,
-    TransactionPaymentMethodStatus,
+    TransactionPaymentMethodStatus, TransactionPaymentMethodUsage,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
@@ -24,7 +24,9 @@ fn card_method() -> Value {
         "display_brand": "visa",
         "display_suffix": "4242",
         "status": "ACTIVE",
-        "is_guest": false,
+        "usage": "saved",
+        "saved_from_id": "pm_test_once",
+        "consumed_at": null,
         "country": "TR",
         "details": {
             "brand": "visa",
@@ -36,9 +38,7 @@ fn card_method() -> Value {
             "exp_year": 2030,
             "holder_name_masked": "A*** L***",
         },
-        "save_preference": { "requested": true, "affected": true },
         "fingerprint": "fp_1",
-        "second_fingerprint": null,
         "metadata": {},
         "deleted": false,
         "created_at": "2026-06-13T09:09:18.120Z",
@@ -54,7 +54,10 @@ fn wallet_method() -> Value {
     method["display_suffix"] = json!("ada");
     method["country"] = json!(null);
     method["details"] = json!({ "brand": "cash_app_pay", "masked_handle": "$a**a" });
-    method.as_object_mut().unwrap().remove("save_preference");
+    method["status"] = json!("CONSUMED");
+    method["usage"] = json!("single_use");
+    method["saved_from_id"] = json!(null);
+    method["consumed_at"] = json!("2026-06-13T09:11:00.000Z");
     method["fingerprint"] = json!(null);
     method
 }
@@ -86,7 +89,9 @@ async fn list_sends_the_filters() {
     let methods = client(&server).payment_methods().list(params).await.unwrap();
     assert_eq!(methods.data.len(), 3);
     assert_eq!(methods.data[1].kind, CreatePaymentParamsPreferencesMethodKind::Wallet);
-    assert_eq!(methods.data[1].save_preference, None);
+    assert_eq!(methods.data[1].status, TransactionPaymentMethodStatus::Consumed);
+    assert_eq!(methods.data[1].usage, TransactionPaymentMethodUsage::SingleUse);
+    assert_eq!(methods.data[1].consumed_at.as_deref(), Some("2026-06-13T09:11:00.000Z"));
     assert_eq!(methods.data[2].kind, CreatePaymentParamsPreferencesMethodKind::Crypto);
 
     let request = only_request(&server).await;
@@ -105,8 +110,9 @@ async fn retrieve_reads_card_details() {
     let method = client(&server).payment_methods().retrieve("pm_test_1").await.unwrap();
     assert_eq!(method.status, TransactionPaymentMethodStatus::Active);
     assert_eq!(method.display_suffix.as_deref(), Some("4242"));
-    assert_eq!(method.second_fingerprint, None);
-    assert_eq!(method.save_preference.as_ref().unwrap().requested, Some(true));
+    assert_eq!(method.usage, TransactionPaymentMethodUsage::Saved);
+    assert_eq!(method.saved_from_id.as_deref(), Some("pm_test_once"));
+    assert_eq!(method.fingerprint.as_deref(), Some("fp_1"));
     let TransactionPaymentMethodDetails::TransactionPaymentMethodDetails1(card) = method.details else {
         panic!("expected card details");
     };

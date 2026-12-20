@@ -142,9 +142,11 @@ resources:
         methods: { retrieve: getPaymentPreparation }
     variants:
       public:
-        # No prepare: a publishable key may send card data only from hsrcpay's own card entry pages.
+        # A publishable key sends card data only from hsrcpay's card pages or the account's card entry origins
+        # (merchant form mode of @hsrcpay/web); the backend refuses any other origin.
         methods:
           retrieve: getPayment
+          prepare: preparePayment
           confirm: confirmPayment
           continue: continuePayment
           methods: listPaymentAvailableMethods

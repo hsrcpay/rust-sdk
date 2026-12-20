@@ -10,11 +10,11 @@ use hsrcpay::payments::{
     CreatePaymentParamsPreferencesCapture, CreatePaymentParamsPreferencesCard,
     CreatePaymentParamsPreferencesCardAuthentication, CreatePaymentParamsPreferencesChannel,
     CreatePaymentParamsPreferencesMethodKind, ListPaymentsParams, ListPaymentsParamsCustomerOp,
-    ListPaymentsParamsOrderBy, ListPaymentsParamsStatus, PaymentNextAction, PaymentPreparationSource,
-    PaymentPreparationStatus, PaymentProviderConfigFeeRuleCardOrigin, PaymentRoutingOrigin, PaymentStatus,
-    PaymentTimelineEntryActor, PaymentTimelineEntrySeverity, PreparePaymentParams, PreparePaymentParamsPaymentMethod,
-    RefundPaymentParams, RefundPaymentParamsDestination, RefundPaymentParamsReason, RetrievePaymentParams,
-    TimelinePaymentParams,
+    ListPaymentsParamsOrderBy, ListPaymentsParamsStatus, PaymentNextAction, PaymentPreparationRiskEntry,
+    PaymentPreparationSource, PaymentPreparationStatus, PaymentProviderConfigFeeRuleCardOrigin, PaymentRoutingOrigin,
+    PaymentStatus, PaymentTimelineEntryActor, PaymentTimelineEntrySeverity, PreparePaymentParams,
+    PreparePaymentParamsPaymentMethod, RefundPaymentParams, RefundPaymentParamsDestination, RefundPaymentParamsReason,
+    RetrievePaymentParams, TimelinePaymentParams,
 };
 use hsrcpay::{Currency, Metadata};
 use serde_json::{Value, json};
@@ -86,7 +86,10 @@ fn preparation() -> Value {
             "brand": "visa", "network": "visa", "funding": "credit", "origin": "domestic", "issuer": "Bank",
             "issuer_country": "TR", "bin": "424242", "last4": "4242", "exp_month": 12, "exp_year": 2030,
         },
-        "risk": { "card_country": "TR", "ip_country": "TR", "country_match": true },
+        "risk": {
+            "card_country": "TR", "ip_country": "TR", "country_match": true,
+            "entry": "merchant_form", "entry_origin": "https://shop.example.com",
+        },
         "options": { "installments": [1, 3, 6], "three_ds_required": false },
         "route_preview": { "drivers": ["stripe"], "popup": false },
         "amount": 2500,
@@ -504,6 +507,8 @@ async fn prepare_sends_the_card_and_reads_the_preparation() {
     assert_eq!(prepared.card.origin, Some(PaymentProviderConfigFeeRuleCardOrigin::Domestic));
     assert_eq!(prepared.card.last4.as_deref(), Some("4242"));
     assert_eq!(prepared.risk.country_match, Some(true));
+    assert_eq!(prepared.risk.entry, PaymentPreparationRiskEntry::MerchantForm);
+    assert_eq!(prepared.risk.entry_origin.as_deref(), Some("https://shop.example.com"));
     assert_eq!(prepared.options.installments, [1, 3, 6]);
     assert_eq!(prepared.route_preview.drivers, [BrowserDriver::Stripe]);
     assert!(!prepared.route_preview.popup);
@@ -521,6 +526,25 @@ async fn prepare_sends_the_card_and_reads_the_preparation() {
             "drivers": ["stripe"],
         })
     );
+}
+
+#[tokio::test]
+async fn public_prepare_sends_the_card_with_the_publishable_key() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/payments/pmt_test_1/prepare"))
+        .respond_with(ok(preparation()))
+        .mount(&server)
+        .await;
+
+    let data = ConfirmPaymentParamsPaymentMethod1Data1::new("Ada Lovelace", "4242424242424242", "12", "2030");
+    let params = PreparePaymentParams::new(PreparePaymentParamsPaymentMethod::new("card", data));
+    let prepared = public_client(&server).payments().prepare("pmt_test_1", params).await.unwrap();
+    assert_eq!(prepared.risk.entry, PaymentPreparationRiskEntry::MerchantForm);
+
+    let request = only_request(&server).await;
+    assert_eq!(header(&request, "authorization").as_deref(), Some("Bearer pk_test_mock"));
+    assert_generated_idempotency_key(&request);
 }
 
 #[tokio::test]
