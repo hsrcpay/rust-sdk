@@ -24,7 +24,7 @@ async fn quick_start(client: Client) -> Result<(), hsrcpay::Error> {
         ));
     let confirmed = client
         .payments()
-        .confirm(&payment.id, ConfirmPaymentParams::new(method))
+        .confirm(&payment.id, ConfirmPaymentParams::new().payment_method(method))
         .idempotency_key(format!("confirm-{}", payment.id))
         .await?;
 

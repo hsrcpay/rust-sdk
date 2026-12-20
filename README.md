@@ -55,7 +55,7 @@ async fn main() -> Result<(), hsrcpay::Error> {
     );
     let confirmed = client
         .payments()
-        .confirm(&payment.id, ConfirmPaymentParams::new(method))
+        .confirm(&payment.id, ConfirmPaymentParams::new().payment_method(method))
         .idempotency_key(format!("confirm-{}", payment.id))
         .await?;
 
@@ -71,7 +71,7 @@ A key that contains `_test_` works in the sandbox; there is no separate environm
 | Client | Key | Where | What it can do |
 | --- | --- | --- | --- |
 | `Client` | secret, `sk_...` | your server | everything below |
-| `PublicClient` | publishable, `pk_...` | a browser or app, through your code | read, confirm and list the methods of a payment; read a checkout session by its token, set its amount and prepare it |
+| `PublicClient` | publishable, `pk_...` | a browser or app, through your code | read, confirm, continue and list the methods of a payment; read a checkout session by its token, set its amount and prepare it |
 
 ```rust
 use std::time::Duration;
@@ -97,6 +97,13 @@ A client is cheap to clone; every clone shares one connection pool.
 | Account | `account()` with `settings()` and `activity()`; `webhooks()` with `deliveries()`; `reports()`, `search()` |
 
 `PublicClient` has `payments()` and `checkout_sessions()`, with only the calls a publishable key may make.
+
+`payments()` also has `prepare` (take the card once: card and risk facts, installment counts, a dry run of the route),
+`preparations().retrieve` and `r#continue` (after the browser ran a `client_confirm` next action). Confirm takes
+exactly one of `payment_method` and `preparation_id`. Raw card data needs the account capability
+`payments.server_card_data`; from a publishable key it is accepted only on HSRCPay's own card entry pages, so
+`PublicClient` has no `prepare`. The server-sent event streams (`GET /v1/payments/{id}/events`,
+`GET /v1/checkout-sessions/token/{token}/events`) are not in the SDK.
 
 Every method takes its parameters as a `...Params` struct: build it with `::new(..)` (required fields) and chained
 setters. Every method returns a `Call`. Await it, or adjust that one call first:

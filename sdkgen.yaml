@@ -43,6 +43,9 @@ transform:
     - updateAccountInstallation
     - revokeAccountInstallation
     - verifyStepUp
+    # Server-sent event streams: a browser subscribes with EventSource; not generated.
+    - streamPaymentEvents
+    - streamCheckoutSessionEventsByToken
     # Dispute evidence files are multipart uploads and binary downloads: not generated yet.
     - listDisputeEvidenceFiles
     - uploadDisputeEvidenceFile
@@ -112,6 +115,9 @@ models:
   rename:
     "enum:USD|TRY|EUR|GBP|JPY|CHF|SEK|NOK|DKK|PLN|CAD|MXN|BRL|RUB": Currency
     "enum:BILLING|SHIPPING|BOTH": AddressType
+    "enum:stripe|razorpay|felix": BrowserDriver
+    # Payment preparations share the fee rules' card origin enum; keep its released name.
+    "enum:domestic|international": PaymentProviderConfigFeeRuleCardOrigin
     IngestMeterEventsParams1: MeterEventBatch
 
 resources:
@@ -121,17 +127,26 @@ resources:
       retrieve: getPayment
       list: listPayments
       confirm: confirmPayment
+      prepare: preparePayment
+      continue: continuePayment
       capture: capturePayment
       cancel: cancelPayment
       refund: refundPayment
       accept: acceptPaymentReview
       methods: { operation: listPaymentAvailableMethods, returns: AvailablePaymentMethods }
       timeline: { operation: getPaymentTimeline, returns: PaymentTimeline }
+    resources:
+      preparations:
+        class_name: PaymentPreparations
+        singular: PaymentPreparation
+        methods: { retrieve: getPaymentPreparation }
     variants:
       public:
+        # No prepare: a publishable key may send card data only from hsrcpay's own card entry pages.
         methods:
           retrieve: getPayment
           confirm: confirmPayment
+          continue: continuePayment
           methods: listPaymentAvailableMethods
           timeline: getPaymentTimeline
   charges:

@@ -1,16 +1,20 @@
+use std::collections::BTreeMap;
+
 use hsrcpay::payments::{
-    ConfirmPaymentParams, ConfirmPaymentParamsPayerIdentity, ConfirmPaymentParamsPaymentMethod,
+    BrowserDriver, ConfirmPaymentParams, ConfirmPaymentParamsPayerIdentity, ConfirmPaymentParamsPaymentMethod,
     ConfirmPaymentParamsPaymentMethod1, ConfirmPaymentParamsPaymentMethod1Data,
     ConfirmPaymentParamsPaymentMethod1Data1, ConfirmPaymentParamsPaymentMethod1Data2,
     ConfirmPaymentParamsPaymentMethod1Data2Brand, ConfirmPaymentParamsPaymentMethod1Data3,
     ConfirmPaymentParamsPaymentMethod1Type, ConfirmPaymentParamsPaymentMethod2, ConfirmPaymentParamsPaymentMethod3,
-    ConfirmPaymentParamsPreferences, CreatePaymentParams, CreatePaymentParamsPreferences,
+    ConfirmPaymentParamsPreferences, ContinuePaymentParams, CreatePaymentParams, CreatePaymentParamsPreferences,
     CreatePaymentParamsPreferencesCapture, CreatePaymentParamsPreferencesCard,
     CreatePaymentParamsPreferencesCardAuthentication, CreatePaymentParamsPreferencesChannel,
     CreatePaymentParamsPreferencesMethodKind, ListPaymentsParams, ListPaymentsParamsCustomerOp,
-    ListPaymentsParamsOrderBy, ListPaymentsParamsStatus, PaymentNextAction, PaymentRoutingOrigin, PaymentStatus,
-    PaymentTimelineEntryActor, PaymentTimelineEntrySeverity, RefundPaymentParams, RefundPaymentParamsDestination,
-    RefundPaymentParamsReason, RetrievePaymentParams, TimelinePaymentParams,
+    ListPaymentsParamsOrderBy, ListPaymentsParamsStatus, PaymentNextAction, PaymentPreparationSource,
+    PaymentPreparationStatus, PaymentProviderConfigFeeRuleCardOrigin, PaymentRoutingOrigin, PaymentStatus,
+    PaymentTimelineEntryActor, PaymentTimelineEntrySeverity, PreparePaymentParams, PreparePaymentParamsPaymentMethod,
+    RefundPaymentParams, RefundPaymentParamsDestination, RefundPaymentParamsReason, RetrievePaymentParams,
+    TimelinePaymentParams,
 };
 use hsrcpay::{Currency, Metadata};
 use serde_json::{Value, json};
@@ -65,6 +69,32 @@ fn card() -> ConfirmPaymentParamsPaymentMethod {
         ConfirmPaymentParamsPaymentMethod1Type::Card,
         ConfirmPaymentParamsPaymentMethod1Data::ConfirmPaymentParamsPaymentMethod1Data1(data),
     ))
+}
+
+fn confirm_card() -> ConfirmPaymentParams {
+    ConfirmPaymentParams::new().payment_method(card())
+}
+
+fn preparation() -> Value {
+    json!({
+        "object": "payment_preparation",
+        "id": "pprep_test_1",
+        "payment_id": "pmt_test_1",
+        "status": "open",
+        "source": "server",
+        "card": {
+            "brand": "visa", "network": "visa", "funding": "credit", "origin": "domestic", "issuer": "Bank",
+            "issuer_country": "TR", "bin": "424242", "last4": "4242", "exp_month": 12, "exp_year": 2030,
+        },
+        "risk": { "card_country": "TR", "ip_country": "TR", "country_match": true },
+        "options": { "installments": [1, 3, 6], "three_ds_required": false },
+        "route_preview": { "drivers": ["stripe"], "popup": false },
+        "amount": 2500,
+        "currency": "TRY",
+        "expires_at": "2026-06-13T09:24:18.120Z",
+        "used_at": null,
+        "created_at": "2026-06-13T09:09:18.120Z",
+    })
 }
 
 #[tokio::test]
@@ -252,13 +282,12 @@ async fn confirm_sends_a_card_and_reads_a_decline() {
     let ConfirmPaymentParamsPaymentMethod::ConfirmPaymentParamsPaymentMethod1(method_input) = card() else {
         unreachable!()
     };
-    let params = ConfirmPaymentParams::new(ConfirmPaymentParamsPaymentMethod::ConfirmPaymentParamsPaymentMethod1(
-        method_input.save(true),
-    ))
-    .preferences(ConfirmPaymentParamsPreferences::new().capture(CreatePaymentParamsPreferencesCapture::Manual))
-    .payer_identity(
-        ConfirmPaymentParamsPayerIdentity::new().ip_address(Some("203.0.113.9".to_owned())).user_agent(None),
-    );
+    let params = ConfirmPaymentParams::new()
+        .payment_method(ConfirmPaymentParamsPaymentMethod::ConfirmPaymentParamsPaymentMethod1(method_input.save(true)))
+        .preferences(ConfirmPaymentParamsPreferences::new().capture(CreatePaymentParamsPreferencesCapture::Manual))
+        .payer_identity(
+            ConfirmPaymentParamsPayerIdentity::new().ip_address(Some("203.0.113.9".to_owned())).user_agent(None),
+        );
     let confirmed = client(&server).payments().confirm("pmt_test_1", params).await.unwrap();
     let result = confirmed.confirm_result;
     assert!(!result.ok);
@@ -337,7 +366,10 @@ fn payment_method_inputs_have_the_api_shape() {
         ),
     ];
     for (input, expected) in cases {
-        assert_eq!(serde_json::to_value(ConfirmPaymentParams::new(input)).unwrap()["payment_method"], expected);
+        assert_eq!(
+            serde_json::to_value(ConfirmPaymentParams::new().payment_method(input)).unwrap()["payment_method"],
+            expected
+        );
     }
 }
 
@@ -356,7 +388,7 @@ async fn confirm_is_retried_with_one_generated_idempotency_key() {
         .mount(&server)
         .await;
 
-    let confirmed = client(&server).payments().confirm("pmt_test_1", ConfirmPaymentParams::new(card())).await.unwrap();
+    let confirmed = client(&server).payments().confirm("pmt_test_1", confirm_card()).await.unwrap();
     assert!(!confirmed.confirm_result.ok);
 
     let sent = requests(&server).await;
@@ -373,7 +405,7 @@ async fn confirm_sends_the_given_idempotency_key_on_every_attempt() {
 
     client(&server)
         .payments()
-        .confirm("pmt_test_1", ConfirmPaymentParams::new(card()))
+        .confirm("pmt_test_1", confirm_card())
         .idempotency_key("order-1042-confirm")
         .await
         .unwrap();
@@ -392,6 +424,10 @@ async fn confirm_reads_every_next_action() {
             "type": "push_transfer", "address": "So1ana", "asset": "usdc", "network": "solana",
             "amount": "25.000000", "expires_at": "2026-06-13T09:20:00.000Z",
         }),
+        json!({
+            "type": "client_confirm", "charge_id": "chg_test_1", "driver": "stripe", "public_key": "pk_test_stripe",
+            "params": { "client_secret": "pi_secret" },
+        }),
         json!({ "type": "bank_app", "deeplink": "bank://pay" }),
     ];
     for action in actions {
@@ -402,8 +438,7 @@ async fn confirm_reads_every_next_action() {
         reply["confirmResult"]["paymentNextAction"] = action.clone();
         Mock::given(method("POST")).respond_with(ok(reply)).mount(&server).await;
 
-        let confirmed =
-            client(&server).payments().confirm("pmt_test_1", ConfirmPaymentParams::new(card())).await.unwrap();
+        let confirmed = client(&server).payments().confirm("pmt_test_1", confirm_card()).await.unwrap();
         assert_eq!(confirmed.confirm_result.payment_next_action, Some(action.clone()));
         match confirmed.payment.next_action.unwrap() {
             PaymentNextAction::Redirect(redirect) => assert_eq!(redirect.url, "https://pay.example/r"),
@@ -415,10 +450,137 @@ async fn confirm_reads_every_next_action() {
                 assert_eq!(transfer.amount, "25.000000");
                 assert_eq!(transfer.memo, None);
             }
+            PaymentNextAction::ClientConfirm(client_confirm) => {
+                assert_eq!(client_confirm.charge_id, "chg_test_1");
+                assert_eq!(client_confirm.driver, BrowserDriver::Stripe);
+                assert_eq!(client_confirm.public_key.as_deref(), Some("pk_test_stripe"));
+                assert_eq!(client_confirm.params["client_secret"], "pi_secret");
+            }
             PaymentNextAction::Unknown => assert_eq!(action["type"], "bank_app"),
             other => panic!("unexpected {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn confirm_sends_a_preparation_the_installments_and_the_drivers() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/payments/pmt_test_1/confirm"))
+        .respond_with(ok(declined()))
+        .mount(&server)
+        .await;
+
+    let params = ConfirmPaymentParams::new()
+        .preparation_id("pprep_test_1")
+        .installments(3)
+        .drivers(vec![BrowserDriver::Stripe, BrowserDriver::Razorpay]);
+    client(&server).payments().confirm("pmt_test_1", params).await.unwrap();
+
+    let request = only_request(&server).await;
+    assert_eq!(
+        body(&request),
+        json!({ "preparation_id": "pprep_test_1", "installments": 3, "drivers": ["stripe", "razorpay"] })
+    );
+}
+
+#[tokio::test]
+async fn prepare_sends_the_card_and_reads_the_preparation() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/payments/pmt_test_1/prepare"))
+        .respond_with(ok(preparation()))
+        .mount(&server)
+        .await;
+
+    let data =
+        ConfirmPaymentParamsPaymentMethod1Data1::new("Ada Lovelace", "4242424242424242", "12", "2030").cvv("123");
+    let params = PreparePaymentParams::new(PreparePaymentParamsPaymentMethod::new("card", data).save(true))
+        .drivers(vec![BrowserDriver::Stripe]);
+    let prepared = client(&server).payments().prepare("pmt_test_1", params).await.unwrap();
+    assert_eq!(prepared.id, "pprep_test_1");
+    assert_eq!(prepared.status, PaymentPreparationStatus::Open);
+    assert_eq!(prepared.source, PaymentPreparationSource::Server);
+    assert_eq!(prepared.card.origin, Some(PaymentProviderConfigFeeRuleCardOrigin::Domestic));
+    assert_eq!(prepared.card.last4.as_deref(), Some("4242"));
+    assert_eq!(prepared.risk.country_match, Some(true));
+    assert_eq!(prepared.options.installments, [1, 3, 6]);
+    assert_eq!(prepared.route_preview.drivers, [BrowserDriver::Stripe]);
+    assert!(!prepared.route_preview.popup);
+
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert_eq!(
+        body(&request),
+        json!({
+            "payment_method": {
+                "type": "card",
+                "data": { "name": "Ada Lovelace", "pan": "4242424242424242", "month": "12", "year": "2030", "cvv": "123" },
+                "save": true,
+            },
+            "drivers": ["stripe"],
+        })
+    );
+}
+
+#[tokio::test]
+async fn preparations_retrieve_reads_one_preparation() {
+    let server = MockServer::start().await;
+    let mut unknown = preparation();
+    unknown["status"] = json!("archived");
+    unknown["card"] = json!({
+        "brand": null, "network": null, "funding": null, "origin": null, "issuer": null, "issuer_country": null,
+        "bin": null, "last4": null, "exp_month": null, "exp_year": null,
+    });
+    Mock::given(method("GET"))
+        .and(path("/v1/payments/pmt_test_1/preparations/pprep_test_1"))
+        .respond_with(ok(unknown))
+        .mount(&server)
+        .await;
+
+    let read = client(&server).payments().preparations().retrieve("pmt_test_1", "pprep_test_1").await.unwrap();
+    assert_eq!(read.status, PaymentPreparationStatus::Unknown("archived".into()));
+    assert_eq!(read.card.origin, None);
+    assert_eq!(read.used_at, None);
+    only_request(&server).await;
+}
+
+#[tokio::test]
+async fn continue_sends_the_charge_the_provider_return_and_the_drivers() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/payments/pmt_test_1/continue"))
+        .respond_with(ok(declined()))
+        .mount(&server)
+        .await;
+
+    let provider_return = BTreeMap::from([("razorpay_payment_id".to_owned(), "pay_1".to_owned())]);
+    let params = ContinuePaymentParams::new("chg_test_1").provider_return(provider_return).drivers(vec![]);
+    let continued = client(&server).payments().r#continue("pmt_test_1", params).await.unwrap();
+    assert!(!continued.confirm_result.ok);
+
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert_eq!(
+        body(&request),
+        json!({ "charge_id": "chg_test_1", "provider_return": { "razorpay_payment_id": "pay_1" }, "drivers": [] })
+    );
+}
+
+#[tokio::test]
+async fn the_public_client_continues() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/payments/pmt_test_1/continue"))
+        .respond_with(ok(declined()))
+        .mount(&server)
+        .await;
+
+    public_client(&server).payments().r#continue("pmt_test_1", ContinuePaymentParams::new("chg_test_1")).await.unwrap();
+
+    let request = only_request(&server).await;
+    assert_eq!(request.headers["authorization"], "Bearer pk_test_mock");
+    assert_eq!(body(&request), json!({ "charge_id": "chg_test_1" }));
 }
 
 #[tokio::test]
@@ -573,11 +735,7 @@ async fn the_public_client_reads_confirms_and_lists() {
     let payments = client.payments();
     assert_eq!(payments.retrieve("pmt_test_1", RetrievePaymentParams::new()).await.unwrap().amount, 2500.0);
     payments.retrieve("pmt_test_1", RetrievePaymentParams::new().include_charges(true)).await.unwrap();
-    payments
-        .confirm("pmt_test_1", ConfirmPaymentParams::new(card()))
-        .idempotency_key("checkout-pmt_test_1")
-        .await
-        .unwrap();
+    payments.confirm("pmt_test_1", confirm_card()).idempotency_key("checkout-pmt_test_1").await.unwrap();
     assert!(payments.methods("pmt_test_1").await.unwrap().methods.is_empty());
     payments.timeline("pmt_test_1", TimelinePaymentParams::new()).await.unwrap();
 

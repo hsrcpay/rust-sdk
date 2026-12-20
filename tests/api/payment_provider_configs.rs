@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 
 use hsrcpay::payment_provider_configs::{
     CreatePaymentProviderConfigFeeRuleParams, CreatePaymentProviderConfigFeeRuleParamsFixedMinor,
-    CreatePaymentProviderConfigParams, ListPaymentProviderConfigsParams, PaymentProviderConfigFeeRuleCardOrigin,
+    CreatePaymentProviderConfigParams, ListPaymentProviderConfigsParams,
     PaymentProviderConfigRoutingReferenceTargetKind, PaymentProviderConfigStatus, RoutingPaymentProviderConfigParams,
     UpdatePaymentProviderConfigFeeRuleParams, UpdatePaymentProviderConfigParams,
 };
-use hsrcpay::payments::CreatePaymentParamsPreferencesMethodKind;
+use hsrcpay::payments::{CreatePaymentParamsPreferencesMethodKind, PaymentProviderConfigFeeRuleCardOrigin};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};

@@ -1,5 +1,5 @@
 use hsrcpay::payment_providers::{
-    ListPaymentProvidersParams, PaymentProviderCountries, RetrievePaymentProviderParams,
+    ListPaymentProvidersParams, PaymentProviderBrowserWindow, PaymentProviderCountries, RetrievePaymentProviderParams,
     RetrievePaymentProviderParamsSandboxMode,
 };
 use hsrcpay::payments::CreatePaymentParamsPreferencesMethodKind;
@@ -35,6 +35,7 @@ fn provider() -> Value {
         "method_keys": ["card:visa", "wallet:apple_pay"],
         "capabilities": [{ "method": "card:visa", "minAmountMinor": "50" }],
         "suggested_allowed_capabilities": [{ "method": "card:visa" }],
+        "browser": null,
     })
 }
 
@@ -80,7 +81,23 @@ async fn retrieve_reads_one_provider() {
         client(&server).payment_providers().retrieve("iyzico", RetrievePaymentProviderParams::new()).await.unwrap();
     assert_eq!(provider.countries, PaymentProviderCountries::List(vec!["TR".into()]));
     assert_eq!(provider.capabilities[0]["minAmountMinor"], "50");
+    assert_eq!(provider.browser, None);
     assert!(query(&only_request(&server).await).is_empty());
+}
+
+#[tokio::test]
+async fn retrieve_reads_the_browser_flow() {
+    let server = MockServer::start().await;
+    let mut browser = provider();
+    browser["browser"] = json!({ "driver": "stripe", "public_key_field": "publishable_key", "window": "inline" });
+    Mock::given(method("GET")).respond_with(ok(browser)).mount(&server).await;
+
+    let provider =
+        client(&server).payment_providers().retrieve("stripe", RetrievePaymentProviderParams::new()).await.unwrap();
+    let browser = provider.browser.unwrap();
+    assert_eq!(browser.driver, "stripe");
+    assert_eq!(browser.public_key_field.as_deref(), Some("publishable_key"));
+    assert_eq!(browser.window, PaymentProviderBrowserWindow::Inline);
 }
 
 #[tokio::test]
