@@ -47,6 +47,10 @@ pub fn payment() -> Value {
         "preferences": { "capture": "manual", "card": { "authentication": "automatic" }, "configIds": ["ppc_test_1"] },
         "next_action": { "type": "three_ds_form", "url": "https://api.hsrcpay.com/l/abc" },
         "routing_origin": "PINNED",
+        "refunded_amount": 0,
+        "purpose": "payment",
+        "wallet_id": null,
+        "wallet_amount": 0,
     })
 }
 

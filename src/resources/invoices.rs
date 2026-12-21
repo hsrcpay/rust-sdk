@@ -94,11 +94,15 @@ impl<'a> Invoices<'a> {
         Call::data(self.http, Request::post(&["v1", "invoices", invoice_id, "void"]).idempotent())
     }
 
-    /// Charges an open invoice with the customer's saved payment method. A decline is returned with `charged: false` and its `failure_code`; it is no dunning attempt. 409 `invoice_not_open`, `invoice_no_saved_payment_method` (send a payment link instead), `invoice_payment_in_progress` or `dunning_retry_running`.
+    /// Charges an open invoice: from a wallet first (`wallet_id`, or the subscription's own), then from the customer's saved payment method. An invoice without a subscription can only be paid from a wallet. A decline is returned with `charged: false` and its `failure_code` (`wallet_insufficient_balance` when the wallet is short and nothing else can pay); it is no dunning attempt. 404 `wallet_not_found`, 400 `wallet_currency_mismatch`, 409 `wallet_archived`, `invoice_not_open`, `invoice_no_saved_payment_method` (send a payment link instead), `invoice_payment_in_progress` or `dunning_retry_running`.
     ///
     /// `POST /v1/invoices/{id}/pay`
     pub fn pay(&self, invoice_id: &str, params: PayInvoiceParams) -> Call<InvoicePayResult> {
-        Call::data(self.http, Request::post(&["v1", "invoices", invoice_id, "pay"]).query(&params).idempotent())
+        let request = Request::post(&["v1", "invoices", invoice_id, "pay"])
+            .query_field("account_id", params.account_id.as_ref())
+            .json(&params)
+            .idempotent();
+        Call::data(self.http, request)
     }
 
     /// What customers still owe on open invoices per currency, and the part of it whose due date has passed.
@@ -582,19 +586,28 @@ impl UpdateInvoiceParams {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct PayInvoiceParams {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub account_id: Option<String>,
+    /// Wallet to pay from first; the subscription's own when absent. The saved payment method pays the rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet_id: Option<String>,
 }
 
 impl PayInvoiceParams {
     /// Starts with every field unset.
     pub fn new() -> Self {
-        Self { account_id: None }
+        Self { account_id: None, wallet_id: None }
     }
 
     /// Sets `account_id`.
     pub fn account_id(mut self, value: impl Into<String>) -> Self {
         self.account_id = Some(value.into());
+        self
+    }
+
+    /// Wallet to pay from first; the subscription's own when absent. The saved payment method pays the rest.
+    pub fn wallet_id(mut self, value: impl Into<String>) -> Self {
+        self.wallet_id = Some(value.into());
         self
     }
 }

@@ -71,7 +71,7 @@ A key that contains `_test_` works in the sandbox; there is no separate environm
 | Client | Key | Where | What it can do |
 | --- | --- | --- | --- |
 | `Client` | secret, `sk_...` | your server | everything below |
-| `PublicClient` | publishable, `pk_...` | a browser or app, through your code | read, prepare (from the account's registered card entry origins only), confirm, continue and list the methods of a payment; read a checkout session by its token, set its amount and prepare it |
+| `PublicClient` | publishable, `pk_...` | a browser or app, through your code | read, prepare (from the account's registered card entry origins only), confirm, continue and list the methods of a payment; read a checkout session by its token, set its amount, pick a wallet and prepare it |
 
 ```rust
 use std::time::Duration;
@@ -91,6 +91,7 @@ A client is cheap to clone; every clone shares one connection pool.
 | Payments | `payments()`, `charges()`, `refunds()`, `transactions()`, `disputes()` |
 | Routing | `routing_plans()`, `routing_policy()` with `draft()`, `versions()` and `test_cases()`; `payment_providers()`, `payment_provider_configs()` with `fee_rules()` |
 | Customers | `customers()` with `addresses()`, `pending_invoice_items()`, `credits()` and `entitlements()` (with `grants()` and `credit_ledger()`); `payment_methods()`; `entitlements()` |
+| Wallets | `wallets()` with `transactions()`, `grants()`, `holds()` and `auto_top_up()`; `wallet_gift_codes()` |
 | Catalog | `products()` with `prices()` and `features()`; `prices()`, `features()` |
 | Checkout | `checkout_sessions()`, `payment_links()` |
 | Billing | `subscriptions()` with `changes()`, `invoices()` with `lines()`, `billing_settings()`, `meters()`, `meter_events()` |

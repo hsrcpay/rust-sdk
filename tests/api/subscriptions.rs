@@ -24,6 +24,7 @@ fn subscription() -> Value {
         "account_id": "acc_test_1",
         "customer_id": "cus_test_1",
         "payment_method_id": "pm_test_1",
+        "wallet_id": null,
         "currency": "TRY",
         "status": "past_due",
         "start_date": "2026-11-01T00:00:00.000Z",

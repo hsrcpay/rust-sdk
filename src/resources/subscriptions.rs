@@ -307,6 +307,8 @@ pub struct Subscription {
     pub customer_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment_method_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet_id: Option<String>,
     pub currency: crate::types::Currency,
     pub status: SubscriptionStatus,
     /// ISO-8601 encoded timestamp string.
@@ -505,6 +507,8 @@ pub struct CreateSubscriptionParams {
     pub customer_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment_method_id: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet_id: Option<Option<String>>,
     pub currency: crate::types::Currency,
     pub items: Vec<CreateSubscriptionParamsItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -531,6 +535,7 @@ impl CreateSubscriptionParams {
             account_id: None,
             customer_id: customer_id.into(),
             payment_method_id: None,
+            wallet_id: None,
             currency: currency.into(),
             items: items.into(),
             metadata: None,
@@ -550,6 +555,12 @@ impl CreateSubscriptionParams {
     /// Sets `payment_method_id`.
     pub fn payment_method_id(mut self, value: Option<String>) -> Self {
         self.payment_method_id = Some(value);
+        self
+    }
+
+    /// Sets `wallet_id`.
+    pub fn wallet_id(mut self, value: Option<String>) -> Self {
+        self.wallet_id = Some(value);
         self
     }
 
@@ -594,6 +605,8 @@ pub struct UpdateSubscriptionParamsSubscription {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment_method_id: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet_id: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::types::Metadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection_behavior:
@@ -605,12 +618,24 @@ pub struct UpdateSubscriptionParamsSubscription {
 impl UpdateSubscriptionParamsSubscription {
     /// Starts with every field unset.
     pub fn new() -> Self {
-        Self { payment_method_id: None, metadata: None, collection_behavior: None, days_until_due: None }
+        Self {
+            payment_method_id: None,
+            wallet_id: None,
+            metadata: None,
+            collection_behavior: None,
+            days_until_due: None,
+        }
     }
 
     /// Sets `payment_method_id`.
     pub fn payment_method_id(mut self, value: Option<String>) -> Self {
         self.payment_method_id = Some(value);
+        self
+    }
+
+    /// Sets `wallet_id`.
+    pub fn wallet_id(mut self, value: Option<String>) -> Self {
+        self.wallet_id = Some(value);
         self
     }
 

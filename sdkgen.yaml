@@ -91,7 +91,7 @@ clients:
     doc: "Server-side client for a secret key: the full account API. For browsers use `HsrcpayPublicClient`."
     groups:
       Payments: [payments, charges, refunds, disputes, transactions, routing-plans, routing-policy, payment-methods, payment-providers, payment-provider-configs]
-      Customers and catalog: [customers, products, prices, checkout-sessions, payment-links]
+      Customers and catalog: [customers, wallets, wallet-gift-codes,products, prices, checkout-sessions, payment-links]
       Billing: [subscriptions, invoices, billing-settings, features, entitlements, meters, meter-events]
       Account: [account, webhooks, reports, search]
   - name: PublicClient
@@ -133,6 +133,8 @@ resources:
       cancel: cancelPayment
       refund: refundPayment
       accept: acceptPaymentReview
+      apply_wallet: applyPaymentWallet
+      remove_wallet: removePaymentWallet
       methods: { operation: listPaymentAvailableMethods, returns: AvailablePaymentMethods }
       timeline: { operation: getPaymentTimeline, returns: PaymentTimeline }
     resources:
@@ -281,6 +283,55 @@ resources:
             methods:
               list: { operation: listCreditLedger, params: ListCreditLedgerParams }
               adjust: { operation: adjustCreditLedger, returns: CreditAdjustment, params: AdjustCreditLedgerParams }
+  wallets:
+    singular: Wallet
+    methods:
+      create: createWallet
+      retrieve: getWallet
+      list: listWallets
+      update: updateWallet
+      freeze: { operation: freezeWallet, empty_body: true }
+      unfreeze: { operation: unfreezeWallet, empty_body: true }
+      archive: { operation: archiveWallet, empty_body: true }
+      credit: { operation: creditWallet, returns: WalletTransaction, params: CreditWalletParams }
+      debit: { operation: debitWallet, returns: WalletTransaction, params: DebitWalletParams }
+      redeem: { operation: redeemWalletGiftCode, returns: WalletTransaction, params: RedeemWalletGiftCodeParams }
+      transfer_credits: { operation: transferCustomerCreditsToWallet, returns: WalletTransaction, params: TransferCreditsToWalletParams }
+      statement: { operation: getWalletStatement, returns: WalletStatement, params: WalletStatementParams }
+    resources:
+      transactions:
+        class_name: WalletTransactions
+        singular: WalletTransaction
+        methods:
+          list: listWalletTransactions
+          reverse: { operation: reverseWalletTransaction, params: ReverseWalletTransactionParams }
+      grants:
+        class_name: WalletGrants
+        singular: WalletGrant
+        methods: { list: listWalletGrants }
+      holds:
+        class_name: WalletHolds
+        singular: WalletHold
+        methods:
+          create: createWalletHold
+          retrieve: getWalletHold
+          list: listWalletHolds
+          capture: { operation: captureWalletHold, params: CaptureWalletHoldParams }
+          release: { operation: releaseWalletHold, empty_body: true }
+      auto_top_up:
+        class_name: WalletAutoTopUps
+        singular: WalletAutoTopUp
+        methods:
+          retrieve: getWalletAutoTopUp
+          update: { operation: setWalletAutoTopUp, params: UpdateWalletAutoTopUpParams }
+          delete: removeWalletAutoTopUp
+  wallet-gift-codes:
+    class_name: WalletGiftCodes
+    singular: WalletGiftCode
+    methods:
+      create: { operation: createWalletGiftCode, returns: IssuedWalletGiftCode }
+      list: listWalletGiftCodes
+      disable: { operation: disableWalletGiftCode, empty_body: true }
   products:
     methods:
       create: createProduct
@@ -326,6 +377,7 @@ resources:
           retrieve_by_token: getCheckoutSessionByToken
           update_amount: { operation: patchCheckoutSessionCustomerAmount, params: UpdateCheckoutAmountParams }
           prepare: { operation: prepareCheckoutSession, params: PrepareCheckoutParams, returns: PreparedCheckout }
+          use_wallet: { operation: useCheckoutSessionWallet, params: UseCheckoutWalletParams }
   payment-links:
     methods:
       create: createPaymentLink

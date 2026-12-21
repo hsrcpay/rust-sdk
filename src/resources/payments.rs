@@ -87,7 +87,7 @@ impl<'a> Payments<'a> {
         Call::data(self.http, Request::post(&["v1", "payments", payment_id, "cancel"]).idempotent())
     }
 
-    /// Refunds a succeeded payment in full. On a crypto payment in review (`REQUIRES_REVIEW`) it returns everything received and cancels the payment.
+    /// Refunds a succeeded payment, in full or in part. The payment stays `SUCCEEDED` with a growing `refunded_amount` and becomes `REFUNDED` once nothing is left. The charge is refunded first, then the part a wallet paid. A wallet top-up leaves its wallet before the provider refunds it, so it is refused when the balance was spent. On a crypto payment in review (`REQUIRES_REVIEW`) it returns everything received and cancels the payment.
     ///
     /// `POST /v1/payments/{id}/refund`
     pub fn refund(&self, payment_id: &str, params: RefundPaymentParams) -> Call<Payment> {
@@ -99,6 +99,20 @@ impl<'a> Payments<'a> {
     /// `POST /v1/payments/{id}/accept`
     pub fn accept(&self, payment_id: &str) -> Call<Payment> {
         Call::data(self.http, Request::post(&["v1", "payments", payment_id, "accept"]).idempotent())
+    }
+
+    /// Holds the amount on the wallet and stores it as `wallet_amount`; confirm then charges the rest. Calling it again replaces the wallet part. Needs `payment:confirm` and `wallet:hold`. Errors: `409 payment_attempt_open`, `409 payment_does_not_take_wallet`, `400 wallet_does_not_cover_payment`, `400 wallet_currency_mismatch`, `400 wallet_needs_automatic_capture`, `404 wallet_not_found`.
+    ///
+    /// `POST /v1/payments/{id}/wallet`
+    pub fn apply_wallet(&self, payment_id: &str, params: ApplyWalletPaymentParams) -> Call<Payment> {
+        Call::data(self.http, Request::post(&["v1", "payments", payment_id, "wallet"]).json(&params).idempotent())
+    }
+
+    /// Frees the held amount; the whole payment is left to charge. No change when the payment has no wallet part.
+    ///
+    /// `DELETE /v1/payments/{id}/wallet`
+    pub fn remove_wallet(&self, payment_id: &str) -> Call<Payment> {
+        Call::data(self.http, Request::delete(&["v1", "payments", payment_id, "wallet"]))
     }
 
     /// The payment methods this payment can be paid with: the union of method keys over the account's usable provider configs for the payment currency, amount and customer country, deduplicated by method key. Methods limited to some customer countries (Cash App Pay: US) need a known customer country (billing details or customer).
@@ -185,6 +199,16 @@ impl<'a> PublicPayments<'a> {
     /// `GET /v1/payments/{id}/timeline`
     pub fn timeline(&self, payment_id: &str, params: TimelinePaymentParams) -> Call<PaymentTimeline> {
         Call::data(self.http, Request::get(&["v1", "payments", payment_id, "timeline"]).query(&params))
+    }
+}
+
+string_enum! {
+    /// `payment` sells something; `wallet_top_up` adds its amount to `wallet_id` once it is paid.
+    pub enum PaymentPurpose {
+        /// `payment`.
+        Payment = "payment",
+        /// `wallet_top_up`.
+        WalletTopUp = "wallet_top_up",
     }
 }
 
@@ -493,6 +517,16 @@ string_enum! {
 }
 
 string_enum! {
+    /// `original` (default): back to the card or method that paid, and to the wallet for its part. `wallet`: the customer gets the money as balance and nothing is asked from the provider.
+    pub enum RefundPaymentParamsRefundTo {
+        /// `original`.
+        Original = "original",
+        /// `wallet`.
+        Wallet = "wallet",
+    }
+}
+
+string_enum! {
     /// Values of `RefundPaymentParamsReason`.
     pub enum RefundPaymentParamsReason {
         /// `DEFAULT`.
@@ -642,6 +676,15 @@ pub struct Payment {
     /// Numeric amount as serialized in JSON (see API docs for minor units).
     pub amount: f64,
     pub currency: crate::types::Currency,
+    /// Sum of completed refunds, minor units.
+    pub refunded_amount: f64,
+    /// `payment` sells something; `wallet_top_up` adds its amount to `wallet_id` once it is paid.
+    pub purpose: PaymentPurpose,
+    /// The wallet that pays a part of this payment, or the wallet a top-up credits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet_id: Option<String>,
+    /// The part paid from the wallet, minor units; the rest is charged to the payment method. 0 for a top-up.
+    pub wallet_amount: f64,
     pub status: PaymentStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::types::Metadata>,
@@ -1359,6 +1402,9 @@ pub struct CreatePaymentParams {
     /// Catalog price this payment sells. Implies its product; currency must match. When `amount` is omitted, the price's unit amount is charged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price_id: Option<String>,
+    /// The payment fills this wallet: its amount is credited once the payment succeeds. Must be a wallet of the account in the payment's currency, within the `wallets.top_up_min`, `wallets.top_up_max` and `wallets.max_balance` settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_up_wallet_id: Option<String>,
     /// At most 100 keys; values are JSON-serializable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::types::Metadata>,
@@ -1376,6 +1422,7 @@ impl CreatePaymentParams {
             customer_id: None,
             product_id: None,
             price_id: None,
+            top_up_wallet_id: None,
             metadata: None,
         }
     }
@@ -1425,6 +1472,12 @@ impl CreatePaymentParams {
     /// Catalog price this payment sells. Implies its product; currency must match. When `amount` is omitted, the price's unit amount is charged.
     pub fn price_id(mut self, value: impl Into<String>) -> Self {
         self.price_id = Some(value.into());
+        self
+    }
+
+    /// The payment fills this wallet: its amount is credited once the payment succeeds. Must be a wallet of the account in the payment's currency, within the `wallets.top_up_min`, `wallets.top_up_max` and `wallets.max_balance` settings.
+    pub fn top_up_wallet_id(mut self, value: impl Into<String>) -> Self {
+        self.top_up_wallet_id = Some(value.into());
         self
     }
 
@@ -2020,6 +2073,15 @@ impl RefundPaymentParamsDestination {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct RefundPaymentParams {
+    /// Minor units to refund. Everything not refunded yet when absent. Repeat the call to refund in parts, where the provider takes partial refunds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<i64>,
+    /// `original` (default): back to the card or method that paid, and to the wallet for its part. `wallet`: the customer gets the money as balance and nothing is asked from the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refund_to: Option<RefundPaymentParamsRefundTo>,
+    /// `refund_to: wallet` only: the wallet that gets the money. Defaults to the wallet that paid part of the payment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<RefundPaymentParamsReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2037,7 +2099,34 @@ pub struct RefundPaymentParams {
 impl RefundPaymentParams {
     /// Starts with every field unset.
     pub fn new() -> Self {
-        Self { reason: None, reason_other: None, metadata: None, destination: None, overpay_return: None }
+        Self {
+            amount: None,
+            refund_to: None,
+            wallet_id: None,
+            reason: None,
+            reason_other: None,
+            metadata: None,
+            destination: None,
+            overpay_return: None,
+        }
+    }
+
+    /// Minor units to refund. Everything not refunded yet when absent. Repeat the call to refund in parts, where the provider takes partial refunds.
+    pub fn amount(mut self, value: impl Into<i64>) -> Self {
+        self.amount = Some(value.into());
+        self
+    }
+
+    /// `original` (default): back to the card or method that paid, and to the wallet for its part. `wallet`: the customer gets the money as balance and nothing is asked from the provider.
+    pub fn refund_to(mut self, value: impl Into<RefundPaymentParamsRefundTo>) -> Self {
+        self.refund_to = Some(value.into());
+        self
+    }
+
+    /// `refund_to: wallet` only: the wallet that gets the money. Defaults to the wallet that paid part of the payment.
+    pub fn wallet_id(mut self, value: impl Into<String>) -> Self {
+        self.wallet_id = Some(value.into());
+        self
     }
 
     /// Sets `reason`.
@@ -2067,6 +2156,39 @@ impl RefundPaymentParams {
     /// Crypto payments: refund only the overpaid difference. Needs a destination.
     pub fn overpay_return(mut self, value: impl Into<bool>) -> Self {
         self.overpay_return = Some(value.into());
+        self
+    }
+}
+
+/// `ApplyWalletPaymentParams`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct ApplyWalletPaymentParams {
+    /// Wallet of the same account and currency.
+    pub wallet_id: String,
+    /// Minor units the wallet pays. As much as the wallet has, up to the payment amount, when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<i64>,
+    /// Pay the whole payment with the wallet now. Refused when the wallet does not cover it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+}
+
+impl ApplyWalletPaymentParams {
+    /// Starts from the required fields, with every optional field unset.
+    pub fn new(wallet_id: impl Into<String>) -> Self {
+        Self { wallet_id: wallet_id.into(), amount: None, confirm: None }
+    }
+
+    /// Minor units the wallet pays. As much as the wallet has, up to the payment amount, when absent.
+    pub fn amount(mut self, value: impl Into<i64>) -> Self {
+        self.amount = Some(value.into());
+        self
+    }
+
+    /// Pay the whole payment with the wallet now. Refused when the wallet does not cover it.
+    pub fn confirm(mut self, value: impl Into<bool>) -> Self {
+        self.confirm = Some(value.into());
         self
     }
 }

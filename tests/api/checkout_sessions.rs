@@ -84,6 +84,8 @@ pub fn checkout_session() -> Value {
         "created_at": "2026-06-13T09:09:18.120Z",
         "updated_at": "2026-06-13T09:09:18.120Z",
         "metadata": { "order_id": "ORD-42" },
+        "wallet_ids": [],
+        "top_up_wallet_id": null,
         "sandbox_mode": true,
     });
     for (key, value) in payer_fields().as_object().unwrap() {
@@ -117,7 +119,7 @@ fn hosted_session() -> Value {
         "customer_actions": ["three_ds"],
         "customer_countries": null,
     }]);
-    session["payment"] = json!({ "id": "pmt_test_1", "status": "REQUIRES_ACTION", "next_action": { "type": "redirect", "url": "https://pay.example/r/1" } });
+    session["payment"] = json!({ "id": "pmt_test_1", "status": "REQUIRES_ACTION", "next_action": { "type": "redirect", "url": "https://pay.example/r/1" }, "wallet_id": null, "wallet_amount": 0 });
     session
 }
 
