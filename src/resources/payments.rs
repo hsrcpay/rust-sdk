@@ -1714,6 +1714,9 @@ pub struct ConfirmPaymentParams {
     /// Drivers the browser can run (`stripe`, `razorpay`, `felix`). Absent on confirm: the ones listed at prepare. Absent on continue: the plan as built; `[]` (a reload left the card fields empty) skips the remaining browser steps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drivers: Option<Vec<BrowserDriver>>,
+    /// Where the customer's browser goes after a full page step (bank 3D Secure page), with `payment_id` and `redirect_status` (`succeeded`, `failed`, `processing`) added to its query. `https`, or `http://localhost` in sandbox; at most 2048 characters. With a publishable key its origin must be a registered card entry origin. Without it the browser lands on the hosted result page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub return_url: Option<String>,
     /// Optional override of the payment's preferences for this confirm (card authentication, capture, pinned `configIds`). Fields left out keep the payment's value.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preferences: Option<ConfirmPaymentParamsPreferences>,
@@ -1730,6 +1733,7 @@ impl ConfirmPaymentParams {
             preparation_id: None,
             installments: None,
             drivers: None,
+            return_url: None,
             preferences: None,
             payer_identity: None,
         }
@@ -1756,6 +1760,12 @@ impl ConfirmPaymentParams {
     /// Drivers the browser can run (`stripe`, `razorpay`, `felix`). Absent on confirm: the ones listed at prepare. Absent on continue: the plan as built; `[]` (a reload left the card fields empty) skips the remaining browser steps.
     pub fn drivers(mut self, value: impl Into<Vec<BrowserDriver>>) -> Self {
         self.drivers = Some(value.into());
+        self
+    }
+
+    /// Where the customer's browser goes after a full page step (bank 3D Secure page), with `payment_id` and `redirect_status` (`succeeded`, `failed`, `processing`) added to its query. `https`, or `http://localhost` in sandbox; at most 2048 characters. With a publishable key its origin must be a registered card entry origin. Without it the browser lands on the hosted result page.
+    pub fn return_url(mut self, value: impl Into<String>) -> Self {
+        self.return_url = Some(value.into());
         self
     }
 

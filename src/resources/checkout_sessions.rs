@@ -98,7 +98,7 @@ impl<'a> PublicCheckoutSessions<'a> {
         Call::data(self.http, request)
     }
 
-    /// Publishable-key + session token. Optional payer snapshot, readiness checks, customer resolve, PENDING -> PROCESSING, then creates (or reuses) payment. Confirm via `POST /v1/payments/:id/confirm`. For CUSTOMER_INPUT amounts use PATCH `/token/:token/amount` first.
+    /// Publishable-key + session token. Optional payer snapshot, readiness checks, customer resolve, PENDING -> PROCESSING, then creates (or reuses) payment. Confirm via `POST /v1/payments/:id/confirm`. For CUSTOMER_INPUT amounts use PATCH `/token/:token/amount` first. Fields the checkout configuration marks required (and the terms checkbox) answer 422 `checkout_fields_missing` with `fields` when empty.
     ///
     /// `POST /v1/checkout-sessions/token/{token}/prepare`
     pub fn prepare(&self, token: &str, params: PrepareCheckoutParams) -> Call<PreparedCheckout> {
@@ -213,6 +213,218 @@ string_enum! {
     }
 }
 
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationBrandLogoPlacement`.
+    pub enum CheckoutSessionCheckoutConfigurationBrandLogoPlacement {
+        /// `header`.
+        Header = "header",
+        /// `summary`.
+        Summary = "summary",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationBrandLogoSize`.
+    pub enum CheckoutSessionCheckoutConfigurationBrandLogoSize {
+        /// `sm`.
+        Sm = "sm",
+        /// `md`.
+        Md = "md",
+        /// `lg`.
+        Lg = "lg",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationBrandTheme`.
+    pub enum CheckoutSessionCheckoutConfigurationBrandTheme {
+        /// `light`.
+        Light = "light",
+        /// `dark`.
+        Dark = "dark",
+        /// `auto`.
+        Auto = "auto",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationBrandFontFamily`.
+    pub enum CheckoutSessionCheckoutConfigurationBrandFontFamily {
+        /// `system`.
+        System = "system",
+        /// `inter`.
+        Inter = "inter",
+        /// `roboto`.
+        Roboto = "roboto",
+        /// `open_sans`.
+        OpenSans = "open_sans",
+        /// `lato`.
+        Lato = "lato",
+        /// `poppins`.
+        Poppins = "poppins",
+        /// `ibm_plex_sans`.
+        IbmPlexSans = "ibm_plex_sans",
+        /// `source_sans_3`.
+        SourceSans3 = "source_sans_3",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationBrandButtonStyle`.
+    pub enum CheckoutSessionCheckoutConfigurationBrandButtonStyle {
+        /// `solid`.
+        Solid = "solid",
+        /// `outline`.
+        Outline = "outline",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationBrandButtonShape`.
+    pub enum CheckoutSessionCheckoutConfigurationBrandButtonShape {
+        /// `rounded`.
+        Rounded = "rounded",
+        /// `pill`.
+        Pill = "pill",
+        /// `square`.
+        Square = "square",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationBrandBackgroundType`.
+    pub enum CheckoutSessionCheckoutConfigurationBrandBackgroundType {
+        /// `solid`.
+        Solid = "solid",
+        /// `image`.
+        Image = "image",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationLayoutStyle`.
+    pub enum CheckoutSessionCheckoutConfigurationLayoutStyle {
+        /// `two_column`.
+        TwoColumn = "two_column",
+        /// `single_column`.
+        SingleColumn = "single_column",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationLayoutSummaryPosition`.
+    pub enum CheckoutSessionCheckoutConfigurationLayoutSummaryPosition {
+        /// `start`.
+        Start = "start",
+        /// `end`.
+        End = "end",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationLayoutMobileSummary`.
+    pub enum CheckoutSessionCheckoutConfigurationLayoutMobileSummary {
+        /// `expanded`.
+        Expanded = "expanded",
+        /// `collapsed`.
+        Collapsed = "collapsed",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationTextsSubmitLabel`.
+    pub enum CheckoutSessionCheckoutConfigurationTextsSubmitLabel {
+        /// `auto`.
+        Auto = "auto",
+        /// `pay`.
+        Pay = "pay",
+        /// `donate`.
+        Donate = "donate",
+        /// `subscribe`.
+        Subscribe = "subscribe",
+        /// `book`.
+        Book = "book",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationCustomerFieldsName`.
+    pub enum CheckoutSessionCheckoutConfigurationCustomerFieldsName {
+        /// `hidden`.
+        Hidden = "hidden",
+        /// `optional`.
+        Optional = "optional",
+        /// `required`.
+        Required = "required",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationCustomerFieldsEmail`.
+    pub enum CheckoutSessionCheckoutConfigurationCustomerFieldsEmail {
+        /// `optional`.
+        Optional = "optional",
+        /// `required`.
+        Required = "required",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationCustomFieldType`.
+    pub enum CheckoutSessionCheckoutConfigurationCustomFieldType {
+        /// `text`.
+        Text = "text",
+        /// `number`.
+        Number = "number",
+        /// `dropdown`.
+        Dropdown = "dropdown",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationLocaleDefault`.
+    pub enum CheckoutSessionCheckoutConfigurationLocaleDefault {
+        /// `auto`.
+        Auto = "auto",
+        /// `en`.
+        En = "en",
+        /// `tr`.
+        Tr = "tr",
+        /// `de`.
+        De = "de",
+        /// `fr`.
+        Fr = "fr",
+        /// `ru`.
+        Ru = "ru",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationLocaleAllowed`.
+    pub enum CheckoutSessionCheckoutConfigurationLocaleAllowed {
+        /// `en`.
+        En = "en",
+        /// `tr`.
+        Tr = "tr",
+        /// `de`.
+        De = "de",
+        /// `fr`.
+        Fr = "fr",
+        /// `ru`.
+        Ru = "ru",
+    }
+}
+
+string_enum! {
+    /// Values of `CheckoutSessionCheckoutConfigurationCompletionBehaviour`.
+    pub enum CheckoutSessionCheckoutConfigurationCompletionBehaviour {
+        /// `redirect`.
+        Redirect = "redirect",
+        /// `message`.
+        Message = "message",
+    }
+}
+
 /// `CheckoutSession`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -309,6 +521,9 @@ pub struct CheckoutSession {
     /// Hosted checkout reads only: the invoice this session pays (sessions opened from an invoice pay link), with its lines and totals and the public token of its hosted invoice page; null for any other session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invoice: Option<CheckoutSessionInvoice>,
+    /// Hosted checkout reads only: how the page looks and behaves, the account branding merged with the account's checkout configuration and this session's own fields (`collect_*`, custom fields, payment link name and logo). `payment_methods` is already filtered and ordered by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_configuration: Option<CheckoutSessionCheckoutConfiguration>,
 }
 
 /// `CheckoutSessionCustomFieldsSchema`.
@@ -490,6 +705,181 @@ pub struct CheckoutSessionInvoiceLine {
     /// ISO-8601 encoded timestamp string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_period_end: Option<String>,
+}
+
+/// Hosted checkout reads only: how the page looks and behaves, the account branding merged with the account's checkout configuration and this session's own fields (`collect_*`, custom fields, payment link name and logo). `payment_methods` is already filtered and ordered by it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfiguration {
+    pub brand: CheckoutSessionCheckoutConfigurationBrand,
+    pub layout: CheckoutSessionCheckoutConfigurationLayout,
+    pub texts: CheckoutSessionCheckoutConfigurationTexts,
+    pub customer_fields: CheckoutSessionCheckoutConfigurationCustomerFields,
+    pub custom_fields: Vec<CheckoutSessionCheckoutConfigurationCustomField>,
+    pub consent: CheckoutSessionCheckoutConfigurationConsent,
+    pub policies: CheckoutSessionCheckoutConfigurationPolicies,
+    pub payment_methods: CheckoutSessionCheckoutConfigurationPaymentMethods,
+    pub locale: CheckoutSessionCheckoutConfigurationLocale,
+    pub summary: CheckoutSessionCheckoutConfigurationSummary,
+    pub completion: CheckoutSessionCheckoutConfigurationCompletion,
+    pub support: CheckoutSessionCheckoutConfigurationSupport,
+}
+
+/// `CheckoutSessionCheckoutConfigurationBrand`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationBrand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    pub logo_placement: CheckoutSessionCheckoutConfigurationBrandLogoPlacement,
+    pub logo_size: CheckoutSessionCheckoutConfigurationBrandLogoSize,
+    pub show_display_name: bool,
+    pub color_primary: String,
+    pub color_accent: String,
+    pub color_background: String,
+    pub color_text: String,
+    pub theme: CheckoutSessionCheckoutConfigurationBrandTheme,
+    pub border_radius: i64,
+    pub font_family: CheckoutSessionCheckoutConfigurationBrandFontFamily,
+    pub button_style: CheckoutSessionCheckoutConfigurationBrandButtonStyle,
+    pub button_shape: CheckoutSessionCheckoutConfigurationBrandButtonShape,
+    pub background_type: CheckoutSessionCheckoutConfigurationBrandBackgroundType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_image_url: Option<String>,
+}
+
+/// `CheckoutSessionCheckoutConfigurationLayout`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationLayout {
+    pub style: CheckoutSessionCheckoutConfigurationLayoutStyle,
+    pub summary_position: CheckoutSessionCheckoutConfigurationLayoutSummaryPosition,
+    pub mobile_summary: CheckoutSessionCheckoutConfigurationLayoutMobileSummary,
+}
+
+/// `CheckoutSessionCheckoutConfigurationTexts`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationTexts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer_text: Option<String>,
+    pub submit_label: CheckoutSessionCheckoutConfigurationTextsSubmitLabel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_link_text: Option<String>,
+}
+
+/// `CheckoutSessionCheckoutConfigurationCustomerFields`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationCustomerFields {
+    pub name: CheckoutSessionCheckoutConfigurationCustomerFieldsName,
+    pub email: CheckoutSessionCheckoutConfigurationCustomerFieldsEmail,
+    pub phone: CheckoutSessionCheckoutConfigurationCustomerFieldsName,
+    pub billing_address: CheckoutSessionCheckoutConfigurationCustomerFieldsName,
+    pub shipping_address: CheckoutSessionCheckoutConfigurationCustomerFieldsName,
+    pub tax_id: CheckoutSessionCheckoutConfigurationCustomerFieldsName,
+    pub company: CheckoutSessionCheckoutConfigurationCustomerFieldsName,
+}
+
+/// `CheckoutSessionCheckoutConfigurationCustomField`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationCustomField {
+    pub key: String,
+    pub label: String,
+    pub r#type: CheckoutSessionCheckoutConfigurationCustomFieldType,
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    pub options: Vec<CheckoutSessionCheckoutConfigurationCustomFieldOption>,
+}
+
+/// `CheckoutSessionCheckoutConfigurationCustomFieldOption`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationCustomFieldOption {
+    pub value: String,
+    pub label: String,
+}
+
+/// `CheckoutSessionCheckoutConfigurationConsent`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationConsent {
+    pub terms_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms_url: Option<String>,
+}
+
+/// `CheckoutSessionCheckoutConfigurationPolicies`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationPolicies {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privacy_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund_url: Option<String>,
+    pub show_in_footer: bool,
+}
+
+/// `CheckoutSessionCheckoutConfigurationPaymentMethods`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationPaymentMethods {
+    pub order: Vec<crate::resources::payments::CreatePaymentParamsPreferencesMethodKind>,
+    pub hidden: Vec<crate::resources::payments::CreatePaymentParamsPreferencesMethodKind>,
+}
+
+/// `CheckoutSessionCheckoutConfigurationLocale`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationLocale {
+    pub default: CheckoutSessionCheckoutConfigurationLocaleDefault,
+    pub allowed: Vec<CheckoutSessionCheckoutConfigurationLocaleAllowed>,
+}
+
+/// `CheckoutSessionCheckoutConfigurationSummary`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationSummary {
+    pub show_line_items: bool,
+    pub show_quantity: bool,
+    pub show_images: bool,
+    pub show_descriptions: bool,
+    pub show_tax_lines: bool,
+}
+
+/// `CheckoutSessionCheckoutConfigurationCompletion`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationCompletion {
+    pub behaviour: CheckoutSessionCheckoutConfigurationCompletionBehaviour,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub redirect_delay_seconds: i64,
+}
+
+/// `CheckoutSessionCheckoutConfigurationSupport`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionCheckoutConfigurationSupport {
+    pub show: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
 }
 
 /// `ListCheckoutSessionsParams`.
@@ -744,6 +1134,15 @@ pub struct PrepareCheckoutParamsPayer {
     pub shipping_address: Option<Option<std::collections::BTreeMap<String, serde_json::Value>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_fields_values: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Asked when the checkout configuration shows the tax ID field; stored in `billing_address.tax_id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tax_id: Option<String>,
+    /// Asked when the checkout configuration shows the company field; stored in `billing_address.company`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub company: Option<String>,
+    /// The payer ticked the terms checkbox. Required when the checkout configuration enables it; the acceptance time is kept in `metadata.terms_accepted_at`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terms_accepted: Option<bool>,
 }
 
 impl PrepareCheckoutParamsPayer {
@@ -757,6 +1156,9 @@ impl PrepareCheckoutParamsPayer {
             billing_address: None,
             shipping_address: None,
             custom_fields_values: None,
+            tax_id: None,
+            company: None,
+            terms_accepted: None,
         }
     }
 
@@ -802,6 +1204,24 @@ impl PrepareCheckoutParamsPayer {
         value: impl Into<std::collections::BTreeMap<String, serde_json::Value>>,
     ) -> Self {
         self.custom_fields_values = Some(value.into());
+        self
+    }
+
+    /// Asked when the checkout configuration shows the tax ID field; stored in `billing_address.tax_id`.
+    pub fn tax_id(mut self, value: impl Into<String>) -> Self {
+        self.tax_id = Some(value.into());
+        self
+    }
+
+    /// Asked when the checkout configuration shows the company field; stored in `billing_address.company`.
+    pub fn company(mut self, value: impl Into<String>) -> Self {
+        self.company = Some(value.into());
+        self
+    }
+
+    /// The payer ticked the terms checkbox. Required when the checkout configuration enables it; the acceptance time is kept in `metadata.terms_accepted_at`.
+    pub fn terms_accepted(mut self, value: impl Into<bool>) -> Self {
+        self.terms_accepted = Some(value.into());
         self
     }
 }

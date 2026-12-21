@@ -422,6 +422,18 @@ resources:
         methods:
           list: { operation: listAccountActivity, returns: AccountActivityPage, params: ListAccountActivityParams }
           retrieve: getAccountActivityEvent
+      branding:
+        class_name: AccountBranding
+        singular: Branding
+        methods:
+          retrieve: getBranding
+      checkout_configuration:
+        class_name: CheckoutConfigurations
+        singular: CheckoutConfiguration
+        methods:
+          retrieve: getCheckoutConfiguration
+          update: { operation: updateCheckoutConfiguration, params: CheckoutConfigurationPatchParams }
+          reset: resetCheckoutConfiguration
   webhooks:
     singular: Webhook
     methods:

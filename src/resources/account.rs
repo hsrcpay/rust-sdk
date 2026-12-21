@@ -31,6 +31,16 @@ impl<'a> AccountResource<'a> {
         AccountActivity { http: self.http }
     }
 
+    /// The `account.branding` API.
+    pub fn branding(&self) -> AccountBranding<'a> {
+        AccountBranding { http: self.http }
+    }
+
+    /// The `account.checkout_configuration` API.
+    pub fn checkout_configuration(&self) -> CheckoutConfigurations<'a> {
+        CheckoutConfigurations { http: self.http }
+    }
+
     /// Get account
     ///
     /// `GET /v1/accounts/{id}`
@@ -101,6 +111,54 @@ impl<'a> AccountActivity<'a> {
     /// `GET /v1/accounts/{id}/activity/{event_id}`
     pub fn retrieve(&self, account_id: &str, event_id: &str) -> Call<AccountActivityEvent> {
         Call::data(self.http, Request::get(&["v1", "accounts", account_id, "activity", event_id]))
+    }
+}
+
+/// The `account.branding` API.
+#[derive(Debug, Clone, Copy)]
+pub struct AccountBranding<'a> {
+    pub(crate) http: &'a HttpClient,
+}
+
+impl<'a> AccountBranding<'a> {
+    /// The branding of the key's account (`branding.*` settings, defaults filled, the display name falls back to the account name). Readable with a publishable key from any origin; hosted pages, checkout and Elements apply it.
+    ///
+    /// `GET /v1/branding`
+    pub fn retrieve(&self) -> Call<Branding> {
+        Call::data(self.http, Request::get(&["v1", "branding"]))
+    }
+}
+
+/// The `account.checkout_configuration` API.
+#[derive(Debug, Clone, Copy)]
+pub struct CheckoutConfigurations<'a> {
+    pub(crate) http: &'a HttpClient,
+}
+
+impl<'a> CheckoutConfigurations<'a> {
+    /// Returns how the account's hosted checkout looks and behaves in this mode: the stored options (built-in defaults until the first write) and the resolved view merged with the account branding.
+    ///
+    /// `GET /v1/checkout-configuration`
+    pub fn retrieve(&self, params: RetrieveCheckoutConfigurationParams) -> Call<CheckoutConfiguration> {
+        Call::data(self.http, Request::get(&["v1", "checkout-configuration"]).query(&params))
+    }
+
+    /// Partially updates the checkout configuration. Omitted groups and fields keep their values; `custom_fields` is replaced as a whole. A configuration that breaks a rule answers 400 `checkout_configuration_invalid` with `violations`.
+    ///
+    /// `PATCH /v1/checkout-configuration`
+    pub fn update(&self, params: CheckoutConfigurationPatchParams) -> Call<CheckoutConfiguration> {
+        let request = Request::patch(&["v1", "checkout-configuration"])
+            .query_field("account_id", params.account_id.as_ref())
+            .json(&params)
+            .no_retry();
+        Call::data(self.http, request)
+    }
+
+    /// Drops every checkout option of the account in this mode, back to the built-in defaults. The account branding stays.
+    ///
+    /// `POST /v1/checkout-configuration/reset`
+    pub fn reset(&self, params: ResetCheckoutConfigurationParams) -> Call<CheckoutConfiguration> {
+        Call::data(self.http, Request::post(&["v1", "checkout-configuration", "reset"]).query(&params).idempotent())
     }
 }
 
@@ -534,4 +592,1113 @@ pub struct AccountActivityPage {
     pub entries: Vec<AccountActivityEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+}
+
+/// `Branding`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Branding {
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    pub theme: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandTheme,
+    pub color_primary: String,
+    pub color_background: String,
+    pub color_text: String,
+    pub border_radius: i64,
+    pub font_family: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandFontFamily,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privacy_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms_url: Option<String>,
+    pub object: String,
+}
+
+/// `RetrieveCheckoutConfigurationParams`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct RetrieveCheckoutConfigurationParams {
+    /// Account whose checkout configuration is read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+}
+
+impl RetrieveCheckoutConfigurationParams {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { account_id: None }
+    }
+
+    /// Account whose checkout configuration is read.
+    pub fn account_id(mut self, value: impl Into<String>) -> Self {
+        self.account_id = Some(value.into());
+        self
+    }
+}
+
+/// `CheckoutConfiguration`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutConfiguration {
+    pub object: String,
+    pub account_id: String,
+    /// Bumped by every write; send it back as `expected_version` to refuse a stale update. 0 before the first write.
+    pub version: i64,
+    /// True while nothing is stored (built-in defaults).
+    pub is_default: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// What the merchant set. Null brand and text values inherit the account branding.
+    pub options: CheckoutConfigurationOptions,
+    /// What the hosted checkout renders for this account outside a session (preview).
+    pub resolved: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfiguration,
+}
+
+/// What the merchant set. Null brand and text values inherit the account branding.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationOptions {
+    pub layout: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLayout,
+    pub brand: CheckoutConfigurationOptionsBrand,
+    pub texts: CheckoutConfigurationOptionsTexts,
+    pub customer_fields: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFields,
+    pub custom_fields: Vec<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomField>,
+    pub consent: CheckoutConfigurationOptionsConsent,
+    pub policies: CheckoutConfigurationOptionsPolicies,
+    pub payment_methods: CheckoutConfigurationOptionsPaymentMethods,
+    pub locale: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLocale,
+    pub summary: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationSummary,
+    pub completion: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCompletion,
+    pub session: CheckoutConfigurationOptionsSession,
+    pub support: CheckoutConfigurationOptionsSupport,
+}
+
+/// `CheckoutConfigurationOptionsBrand`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationOptionsBrand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    pub logo_placement: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandLogoPlacement,
+    pub logo_size: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandLogoSize,
+    pub show_display_name: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_primary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_accent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandTheme>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_radius: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandFontFamily>,
+    pub button_style: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandButtonStyle,
+    pub button_shape: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandButtonShape,
+    pub background_type: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandBackgroundType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_image_url: Option<String>,
+}
+
+/// `CheckoutConfigurationOptionsTexts`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationOptionsTexts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer_text: Option<String>,
+    pub submit_label: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationTextsSubmitLabel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_link_text: Option<String>,
+}
+
+/// `CheckoutConfigurationOptionsConsent`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationOptionsConsent {
+    pub terms_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms_url: Option<String>,
+}
+
+/// `CheckoutConfigurationOptionsPolicies`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationOptionsPolicies {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privacy_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund_url: Option<String>,
+    pub show_in_footer: bool,
+}
+
+/// `CheckoutConfigurationOptionsPaymentMethods`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationOptionsPaymentMethods {
+    pub order: Vec<crate::resources::payments::CreatePaymentParamsPreferencesMethodKind>,
+    pub hidden: Vec<crate::resources::payments::CreatePaymentParamsPreferencesMethodKind>,
+}
+
+/// `CheckoutConfigurationOptionsSession`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationOptionsSession {
+    pub expiry_minutes: i64,
+}
+
+/// `CheckoutConfigurationOptionsSupport`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationOptionsSupport {
+    pub show: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
+}
+
+/// `CheckoutConfigurationPatchParamsLayout`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsLayout {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLayoutStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_position:
+        Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLayoutSummaryPosition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mobile_summary:
+        Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLayoutMobileSummary>,
+}
+
+impl CheckoutConfigurationPatchParamsLayout {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { style: None, summary_position: None, mobile_summary: None }
+    }
+
+    /// Sets `style`.
+    pub fn style(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLayoutStyle>,
+    ) -> Self {
+        self.style = Some(value.into());
+        self
+    }
+
+    /// Sets `summary_position`.
+    pub fn summary_position(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLayoutSummaryPosition>,
+    ) -> Self {
+        self.summary_position = Some(value.into());
+        self
+    }
+
+    /// Sets `mobile_summary`.
+    pub fn mobile_summary(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLayoutMobileSummary>,
+    ) -> Self {
+        self.mobile_summary = Some(value.into());
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsBrand`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsBrand {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo_url: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo_placement:
+        Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandLogoPlacement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo_size: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandLogoSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_display_name: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_primary: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_accent: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_background: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_text: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandTheme>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_radius: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_family:
+        Option<Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandFontFamily>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button_style: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandButtonStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button_shape: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandButtonShape>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_type:
+        Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandBackgroundType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_image_url: Option<Option<String>>,
+}
+
+impl CheckoutConfigurationPatchParamsBrand {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self {
+            display_name: None,
+            logo_url: None,
+            icon_url: None,
+            logo_placement: None,
+            logo_size: None,
+            show_display_name: None,
+            color_primary: None,
+            color_accent: None,
+            color_background: None,
+            color_text: None,
+            theme: None,
+            border_radius: None,
+            font_family: None,
+            button_style: None,
+            button_shape: None,
+            background_type: None,
+            background_image_url: None,
+        }
+    }
+
+    /// Sets `display_name`.
+    pub fn display_name(mut self, value: Option<String>) -> Self {
+        self.display_name = Some(value);
+        self
+    }
+
+    /// Sets `logo_url`.
+    pub fn logo_url(mut self, value: Option<String>) -> Self {
+        self.logo_url = Some(value);
+        self
+    }
+
+    /// Sets `icon_url`.
+    pub fn icon_url(mut self, value: Option<String>) -> Self {
+        self.icon_url = Some(value);
+        self
+    }
+
+    /// Sets `logo_placement`.
+    pub fn logo_placement(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandLogoPlacement>,
+    ) -> Self {
+        self.logo_placement = Some(value.into());
+        self
+    }
+
+    /// Sets `logo_size`.
+    pub fn logo_size(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandLogoSize>,
+    ) -> Self {
+        self.logo_size = Some(value.into());
+        self
+    }
+
+    /// Sets `show_display_name`.
+    pub fn show_display_name(mut self, value: impl Into<bool>) -> Self {
+        self.show_display_name = Some(value.into());
+        self
+    }
+
+    /// Sets `color_primary`.
+    pub fn color_primary(mut self, value: Option<String>) -> Self {
+        self.color_primary = Some(value);
+        self
+    }
+
+    /// Sets `color_accent`.
+    pub fn color_accent(mut self, value: Option<String>) -> Self {
+        self.color_accent = Some(value);
+        self
+    }
+
+    /// Sets `color_background`.
+    pub fn color_background(mut self, value: Option<String>) -> Self {
+        self.color_background = Some(value);
+        self
+    }
+
+    /// Sets `color_text`.
+    pub fn color_text(mut self, value: Option<String>) -> Self {
+        self.color_text = Some(value);
+        self
+    }
+
+    /// Sets `theme`.
+    pub fn theme(
+        mut self,
+        value: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandTheme>,
+    ) -> Self {
+        self.theme = Some(value);
+        self
+    }
+
+    /// Sets `border_radius`.
+    pub fn border_radius(mut self, value: Option<i64>) -> Self {
+        self.border_radius = Some(value);
+        self
+    }
+
+    /// Sets `font_family`.
+    pub fn font_family(
+        mut self,
+        value: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandFontFamily>,
+    ) -> Self {
+        self.font_family = Some(value);
+        self
+    }
+
+    /// Sets `button_style`.
+    pub fn button_style(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandButtonStyle>,
+    ) -> Self {
+        self.button_style = Some(value.into());
+        self
+    }
+
+    /// Sets `button_shape`.
+    pub fn button_shape(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandButtonShape>,
+    ) -> Self {
+        self.button_shape = Some(value.into());
+        self
+    }
+
+    /// Sets `background_type`.
+    pub fn background_type(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationBrandBackgroundType>,
+    ) -> Self {
+        self.background_type = Some(value.into());
+        self
+    }
+
+    /// Sets `background_image_url`.
+    pub fn background_image_url(mut self, value: Option<String>) -> Self {
+        self.background_image_url = Some(value);
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsTexts`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsTexts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header_text: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footer_text: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submit_label: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationTextsSubmitLabel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_link_text: Option<Option<String>>,
+}
+
+impl CheckoutConfigurationPatchParamsTexts {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { header_text: None, footer_text: None, submit_label: None, cancel_link_text: None }
+    }
+
+    /// Sets `header_text`.
+    pub fn header_text(mut self, value: Option<String>) -> Self {
+        self.header_text = Some(value);
+        self
+    }
+
+    /// Sets `footer_text`.
+    pub fn footer_text(mut self, value: Option<String>) -> Self {
+        self.footer_text = Some(value);
+        self
+    }
+
+    /// Sets `submit_label`.
+    pub fn submit_label(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationTextsSubmitLabel>,
+    ) -> Self {
+        self.submit_label = Some(value.into());
+        self
+    }
+
+    /// Sets `cancel_link_text`.
+    pub fn cancel_link_text(mut self, value: Option<String>) -> Self {
+        self.cancel_link_text = Some(value);
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsCustomerFields`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsCustomerFields {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsEmail>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub billing_address:
+        Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shipping_address:
+        Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tax_id: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub company: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+}
+
+impl CheckoutConfigurationPatchParamsCustomerFields {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self {
+            name: None,
+            email: None,
+            phone: None,
+            billing_address: None,
+            shipping_address: None,
+            tax_id: None,
+            company: None,
+        }
+    }
+
+    /// Sets `name`.
+    pub fn name(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    ) -> Self {
+        self.name = Some(value.into());
+        self
+    }
+
+    /// Sets `email`.
+    pub fn email(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsEmail>,
+    ) -> Self {
+        self.email = Some(value.into());
+        self
+    }
+
+    /// Sets `phone`.
+    pub fn phone(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    ) -> Self {
+        self.phone = Some(value.into());
+        self
+    }
+
+    /// Sets `billing_address`.
+    pub fn billing_address(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    ) -> Self {
+        self.billing_address = Some(value.into());
+        self
+    }
+
+    /// Sets `shipping_address`.
+    pub fn shipping_address(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    ) -> Self {
+        self.shipping_address = Some(value.into());
+        self
+    }
+
+    /// Sets `tax_id`.
+    pub fn tax_id(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    ) -> Self {
+        self.tax_id = Some(value.into());
+        self
+    }
+
+    /// Sets `company`.
+    pub fn company(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomerFieldsName>,
+    ) -> Self {
+        self.company = Some(value.into());
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsCustomField`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsCustomField {
+    pub key: String,
+    pub label: String,
+    pub r#type: crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomFieldType,
+    pub required: bool,
+    pub placeholder: Option<String>,
+    pub options: Vec<CheckoutConfigurationPatchParamsCustomFieldOption>,
+}
+
+impl CheckoutConfigurationPatchParamsCustomField {
+    /// Starts from the required fields, with every optional field unset.
+    pub fn new(
+        key: impl Into<String>,
+        label: impl Into<String>,
+        r#type: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCustomFieldType>,
+        required: impl Into<bool>,
+        placeholder: Option<String>,
+        options: impl Into<Vec<CheckoutConfigurationPatchParamsCustomFieldOption>>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            r#type: r#type.into(),
+            required: required.into(),
+            placeholder,
+            options: options.into(),
+        }
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsCustomFieldOption`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsCustomFieldOption {
+    pub value: String,
+    pub label: String,
+}
+
+impl CheckoutConfigurationPatchParamsCustomFieldOption {
+    /// Starts from the required fields, with every optional field unset.
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self { value: value.into(), label: label.into() }
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsConsent`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsConsent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terms_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terms_label: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terms_url: Option<Option<String>>,
+}
+
+impl CheckoutConfigurationPatchParamsConsent {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { terms_enabled: None, terms_label: None, terms_url: None }
+    }
+
+    /// Sets `terms_enabled`.
+    pub fn terms_enabled(mut self, value: impl Into<bool>) -> Self {
+        self.terms_enabled = Some(value.into());
+        self
+    }
+
+    /// Sets `terms_label`.
+    pub fn terms_label(mut self, value: Option<String>) -> Self {
+        self.terms_label = Some(value);
+        self
+    }
+
+    /// Sets `terms_url`.
+    pub fn terms_url(mut self, value: Option<String>) -> Self {
+        self.terms_url = Some(value);
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsPolicies`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsPolicies {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub privacy_url: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terms_url: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refund_url: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_in_footer: Option<bool>,
+}
+
+impl CheckoutConfigurationPatchParamsPolicies {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { privacy_url: None, terms_url: None, refund_url: None, show_in_footer: None }
+    }
+
+    /// Sets `privacy_url`.
+    pub fn privacy_url(mut self, value: Option<String>) -> Self {
+        self.privacy_url = Some(value);
+        self
+    }
+
+    /// Sets `terms_url`.
+    pub fn terms_url(mut self, value: Option<String>) -> Self {
+        self.terms_url = Some(value);
+        self
+    }
+
+    /// Sets `refund_url`.
+    pub fn refund_url(mut self, value: Option<String>) -> Self {
+        self.refund_url = Some(value);
+        self
+    }
+
+    /// Sets `show_in_footer`.
+    pub fn show_in_footer(mut self, value: impl Into<bool>) -> Self {
+        self.show_in_footer = Some(value.into());
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsPaymentMethods`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsPaymentMethods {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<crate::resources::payments::CreatePaymentParamsPreferencesMethodKind>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<Vec<crate::resources::payments::CreatePaymentParamsPreferencesMethodKind>>,
+}
+
+impl CheckoutConfigurationPatchParamsPaymentMethods {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { order: None, hidden: None }
+    }
+
+    /// Sets `order`.
+    pub fn order(
+        mut self,
+        value: impl Into<Vec<crate::resources::payments::CreatePaymentParamsPreferencesMethodKind>>,
+    ) -> Self {
+        self.order = Some(value.into());
+        self
+    }
+
+    /// Sets `hidden`.
+    pub fn hidden(
+        mut self,
+        value: impl Into<Vec<crate::resources::payments::CreatePaymentParamsPreferencesMethodKind>>,
+    ) -> Self {
+        self.hidden = Some(value.into());
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsLocale`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsLocale {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLocaleDefault>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<Vec<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLocaleAllowed>>,
+}
+
+impl CheckoutConfigurationPatchParamsLocale {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { default: None, allowed: None }
+    }
+
+    /// Sets `default`.
+    pub fn default(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLocaleDefault>,
+    ) -> Self {
+        self.default = Some(value.into());
+        self
+    }
+
+    /// Sets `allowed`.
+    pub fn allowed(
+        mut self,
+        value: impl Into<Vec<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationLocaleAllowed>>,
+    ) -> Self {
+        self.allowed = Some(value.into());
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsSummary`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsSummary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_line_items: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_quantity: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_images: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_descriptions: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_tax_lines: Option<bool>,
+}
+
+impl CheckoutConfigurationPatchParamsSummary {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self {
+            show_line_items: None,
+            show_quantity: None,
+            show_images: None,
+            show_descriptions: None,
+            show_tax_lines: None,
+        }
+    }
+
+    /// Sets `show_line_items`.
+    pub fn show_line_items(mut self, value: impl Into<bool>) -> Self {
+        self.show_line_items = Some(value.into());
+        self
+    }
+
+    /// Sets `show_quantity`.
+    pub fn show_quantity(mut self, value: impl Into<bool>) -> Self {
+        self.show_quantity = Some(value.into());
+        self
+    }
+
+    /// Sets `show_images`.
+    pub fn show_images(mut self, value: impl Into<bool>) -> Self {
+        self.show_images = Some(value.into());
+        self
+    }
+
+    /// Sets `show_descriptions`.
+    pub fn show_descriptions(mut self, value: impl Into<bool>) -> Self {
+        self.show_descriptions = Some(value.into());
+        self
+    }
+
+    /// Sets `show_tax_lines`.
+    pub fn show_tax_lines(mut self, value: impl Into<bool>) -> Self {
+        self.show_tax_lines = Some(value.into());
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsCompletion`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsCompletion {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub behaviour: Option<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCompletionBehaviour>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect_delay_seconds: Option<i64>,
+}
+
+impl CheckoutConfigurationPatchParamsCompletion {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { behaviour: None, message: None, redirect_delay_seconds: None }
+    }
+
+    /// Sets `behaviour`.
+    pub fn behaviour(
+        mut self,
+        value: impl Into<crate::resources::checkout_sessions::CheckoutSessionCheckoutConfigurationCompletionBehaviour>,
+    ) -> Self {
+        self.behaviour = Some(value.into());
+        self
+    }
+
+    /// Sets `message`.
+    pub fn message(mut self, value: Option<String>) -> Self {
+        self.message = Some(value);
+        self
+    }
+
+    /// Sets `redirect_delay_seconds`.
+    pub fn redirect_delay_seconds(mut self, value: impl Into<i64>) -> Self {
+        self.redirect_delay_seconds = Some(value.into());
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsSession`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsSession {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expiry_minutes: Option<i64>,
+}
+
+impl CheckoutConfigurationPatchParamsSession {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { expiry_minutes: None }
+    }
+
+    /// Sets `expiry_minutes`.
+    pub fn expiry_minutes(mut self, value: impl Into<i64>) -> Self {
+        self.expiry_minutes = Some(value.into());
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParamsSupport`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParamsSupport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone: Option<Option<String>>,
+}
+
+impl CheckoutConfigurationPatchParamsSupport {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { show: None, email: None, url: None, phone: None }
+    }
+
+    /// Sets `show`.
+    pub fn show(mut self, value: impl Into<bool>) -> Self {
+        self.show = Some(value.into());
+        self
+    }
+
+    /// Sets `email`.
+    pub fn email(mut self, value: Option<String>) -> Self {
+        self.email = Some(value);
+        self
+    }
+
+    /// Sets `url`.
+    pub fn url(mut self, value: Option<String>) -> Self {
+        self.url = Some(value);
+        self
+    }
+
+    /// Sets `phone`.
+    pub fn phone(mut self, value: Option<String>) -> Self {
+        self.phone = Some(value);
+        self
+    }
+}
+
+/// `CheckoutConfigurationPatchParams`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CheckoutConfigurationPatchParams {
+    /// Account whose checkout configuration is updated.
+    #[serde(skip)]
+    pub account_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<CheckoutConfigurationPatchParamsLayout>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand: Option<CheckoutConfigurationPatchParamsBrand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub texts: Option<CheckoutConfigurationPatchParamsTexts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub customer_fields: Option<CheckoutConfigurationPatchParamsCustomerFields>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_fields: Option<Vec<CheckoutConfigurationPatchParamsCustomField>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consent: Option<CheckoutConfigurationPatchParamsConsent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policies: Option<CheckoutConfigurationPatchParamsPolicies>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment_methods: Option<CheckoutConfigurationPatchParamsPaymentMethods>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<CheckoutConfigurationPatchParamsLocale>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<CheckoutConfigurationPatchParamsSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completion: Option<CheckoutConfigurationPatchParamsCompletion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<CheckoutConfigurationPatchParamsSession>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub support: Option<CheckoutConfigurationPatchParamsSupport>,
+    /// The `version` the editor read. A newer stored version answers 409 `checkout_configuration_version_conflict`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<i64>,
+}
+
+impl CheckoutConfigurationPatchParams {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self {
+            account_id: None,
+            layout: None,
+            brand: None,
+            texts: None,
+            customer_fields: None,
+            custom_fields: None,
+            consent: None,
+            policies: None,
+            payment_methods: None,
+            locale: None,
+            summary: None,
+            completion: None,
+            session: None,
+            support: None,
+            expected_version: None,
+        }
+    }
+
+    /// Account whose checkout configuration is updated.
+    pub fn account_id(mut self, value: impl Into<String>) -> Self {
+        self.account_id = Some(value.into());
+        self
+    }
+
+    /// Sets `layout`.
+    pub fn layout(mut self, value: impl Into<CheckoutConfigurationPatchParamsLayout>) -> Self {
+        self.layout = Some(value.into());
+        self
+    }
+
+    /// Sets `brand`.
+    pub fn brand(mut self, value: impl Into<CheckoutConfigurationPatchParamsBrand>) -> Self {
+        self.brand = Some(value.into());
+        self
+    }
+
+    /// Sets `texts`.
+    pub fn texts(mut self, value: impl Into<CheckoutConfigurationPatchParamsTexts>) -> Self {
+        self.texts = Some(value.into());
+        self
+    }
+
+    /// Sets `customer_fields`.
+    pub fn customer_fields(mut self, value: impl Into<CheckoutConfigurationPatchParamsCustomerFields>) -> Self {
+        self.customer_fields = Some(value.into());
+        self
+    }
+
+    /// Sets `custom_fields`.
+    pub fn custom_fields(mut self, value: impl Into<Vec<CheckoutConfigurationPatchParamsCustomField>>) -> Self {
+        self.custom_fields = Some(value.into());
+        self
+    }
+
+    /// Sets `consent`.
+    pub fn consent(mut self, value: impl Into<CheckoutConfigurationPatchParamsConsent>) -> Self {
+        self.consent = Some(value.into());
+        self
+    }
+
+    /// Sets `policies`.
+    pub fn policies(mut self, value: impl Into<CheckoutConfigurationPatchParamsPolicies>) -> Self {
+        self.policies = Some(value.into());
+        self
+    }
+
+    /// Sets `payment_methods`.
+    pub fn payment_methods(mut self, value: impl Into<CheckoutConfigurationPatchParamsPaymentMethods>) -> Self {
+        self.payment_methods = Some(value.into());
+        self
+    }
+
+    /// Sets `locale`.
+    pub fn locale(mut self, value: impl Into<CheckoutConfigurationPatchParamsLocale>) -> Self {
+        self.locale = Some(value.into());
+        self
+    }
+
+    /// Sets `summary`.
+    pub fn summary(mut self, value: impl Into<CheckoutConfigurationPatchParamsSummary>) -> Self {
+        self.summary = Some(value.into());
+        self
+    }
+
+    /// Sets `completion`.
+    pub fn completion(mut self, value: impl Into<CheckoutConfigurationPatchParamsCompletion>) -> Self {
+        self.completion = Some(value.into());
+        self
+    }
+
+    /// Sets `session`.
+    pub fn session(mut self, value: impl Into<CheckoutConfigurationPatchParamsSession>) -> Self {
+        self.session = Some(value.into());
+        self
+    }
+
+    /// Sets `support`.
+    pub fn support(mut self, value: impl Into<CheckoutConfigurationPatchParamsSupport>) -> Self {
+        self.support = Some(value.into());
+        self
+    }
+
+    /// The `version` the editor read. A newer stored version answers 409 `checkout_configuration_version_conflict`.
+    pub fn expected_version(mut self, value: impl Into<i64>) -> Self {
+        self.expected_version = Some(value.into());
+        self
+    }
+}
+
+/// `ResetCheckoutConfigurationParams`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct ResetCheckoutConfigurationParams {
+    /// Account whose checkout configuration is reset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+}
+
+impl ResetCheckoutConfigurationParams {
+    /// Starts with every field unset.
+    pub fn new() -> Self {
+        Self { account_id: None }
+    }
+
+    /// Account whose checkout configuration is reset.
+    pub fn account_id(mut self, value: impl Into<String>) -> Self {
+        self.account_id = Some(value.into());
+        self
+    }
 }
