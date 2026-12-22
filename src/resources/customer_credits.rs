@@ -83,6 +83,8 @@ string_enum! {
         InvoiceApply = "INVOICE_APPLY",
         /// `PENDING_INVOICE_ITEMS`.
         PendingInvoiceItems = "PENDING_INVOICE_ITEMS",
+        /// `WALLET_TRANSFER`.
+        WalletTransfer = "WALLET_TRANSFER",
     }
 }
 

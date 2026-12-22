@@ -282,7 +282,7 @@ async fn pay_charges_the_invoice_and_reads_the_outcome() {
     let request = only_request(&server).await;
     assert_generated_idempotency_key(&request);
     assert_eq!(query(&request), pairs(&[("account_id", "acc_test_1")]));
-    assert!(request.body.is_empty());
+    assert_eq!(body(&request), json!({}));
 }
 
 #[tokio::test]

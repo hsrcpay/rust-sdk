@@ -28,4 +28,6 @@ pub mod routing_policy;
 pub mod search;
 pub mod subscriptions;
 pub mod transactions;
+pub mod wallet_gift_codes;
+pub mod wallets;
 pub mod webhooks;

@@ -65,7 +65,17 @@ impl RetrieveRefundParams {
 pub struct Refund {
     pub object: String,
     pub id: String,
-    pub charge_id: String,
+    /// Refunded charge; null for the part of a payment a wallet paid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charge_id: Option<String>,
+    /// Refunded payment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_id: Option<String>,
+    /// `original`: back where the money came from. `wallet`: onto `wallet_id` as balance.
+    pub target: crate::resources::payments::RefundPaymentParamsRefundTo,
+    /// Wallet that got the money, or null.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet_id: Option<String>,
     pub status: String,
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

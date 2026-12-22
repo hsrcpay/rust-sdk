@@ -31,4 +31,5 @@ mod routing_policy;
 mod search;
 mod subscriptions;
 mod transactions;
+mod wallets;
 mod webhooks;

@@ -25,6 +25,10 @@ fn payment() -> Value {
         "created_at": "2026-06-13T09:09:18.120Z",
         "updated_at": "2026-06-13T09:09:18.120Z",
         "preferences": {},
+        "refunded_amount": 0,
+        "purpose": "payment",
+        "wallet_id": null,
+        "wallet_amount": 0,
     })
 }
 

@@ -105,6 +105,14 @@ impl<'a> PublicCheckoutSessions<'a> {
         let request = Request::post(&["v1", "checkout-sessions", "token", token, "prepare"]).json(&params).idempotent();
         Call::data(self.http, request)
     }
+
+    /// Publishable-key + session token only, after prepare. Holds as much of the payment as the wallet has; the rest is charged at confirm. With `confirm` the wallet alone pays now.
+    ///
+    /// `POST /v1/checkout-sessions/token/{token}/wallet`
+    pub fn use_wallet(&self, token: &str, params: UseCheckoutWalletParams) -> Call<CheckoutSession> {
+        let request = Request::post(&["v1", "checkout-sessions", "token", token, "wallet"]).json(&params).idempotent();
+        Call::data(self.http, request)
+    }
 }
 
 string_enum! {
@@ -488,6 +496,14 @@ pub struct CheckoutSession {
     pub customer_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment_id: Option<String>,
+    /// Wallets the payer may pay with, attached by your server at create.
+    pub wallet_ids: Vec<String>,
+    /// The wallet this session fills once it is paid; null for a normal sale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_up_wallet_id: Option<String>,
+    /// Hosted checkout reads only: the attached wallets that can pay something now. Absent when they could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallets: Option<Vec<CheckoutSessionWallet>>,
     /// ISO-8601 encoded timestamp string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
@@ -524,6 +540,9 @@ pub struct CheckoutSession {
     /// Hosted checkout reads only: how the page looks and behaves, the account branding merged with the account's checkout configuration and this session's own fields (`collect_*`, custom fields, payment link name and logo). `payment_methods` is already filtered and ordered by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout_configuration: Option<CheckoutSessionCheckoutConfiguration>,
+    /// Hosted checkout reads only: W3C trace context of the request that created the session; the hosted checkout sends it as `traceparent` on confirm. Null when none was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traceparent: Option<String>,
 }
 
 /// `CheckoutSessionCustomFieldsSchema`.
@@ -538,6 +557,18 @@ pub struct CheckoutSessionCustomFieldsSchema {
     pub placeholder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_order: Option<f64>,
+}
+
+/// `CheckoutSessionWallet`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CheckoutSessionWallet {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub currency: crate::types::Currency,
+    /// Minor units a payment can take from the wallet now.
+    pub available: f64,
 }
 
 /// `CheckoutSessionLineItem`.
@@ -616,6 +647,10 @@ pub struct CheckoutSessionPayment {
     pub status: crate::resources::payments::PaymentStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_action: Option<crate::resources::payments::PaymentNextAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet_id: Option<String>,
+    /// Minor units the customer's wallet pays; the rest is charged to a payment method.
+    pub wallet_amount: f64,
 }
 
 /// Hosted checkout reads only: the invoice this session pays (sessions opened from an invoice pay link), with its lines and totals and the public token of its hosted invoice page; null for any other session.
@@ -970,6 +1005,12 @@ pub struct CreateCheckoutSessionParams {
     /// Optional redirect after completion or cancel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub return_url: Option<String>,
+    /// Wallets the payer may pay with, in the session currency. Attach only wallets of the customer you signed in: whoever opens the session can spend them. They must belong to one customer, `customer_id` when it is sent (400 `wallet_customer_mismatch`). Needs the `wallet` `hold` permission.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet_ids: Option<Vec<String>>,
+    /// Fills this wallet with `amount` once the session is paid. Not with `line_items` or `wallet_ids`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_up_wallet_id: Option<String>,
     /// Opaque key-value pairs echoed on webhooks and receipts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::types::Metadata>,
@@ -991,6 +1032,8 @@ impl CreateCheckoutSessionParams {
             success_url: None,
             cancel_url: None,
             return_url: None,
+            wallet_ids: None,
+            top_up_wallet_id: None,
             metadata: None,
             expires_at: None,
         }
@@ -1041,6 +1084,18 @@ impl CreateCheckoutSessionParams {
     /// Optional redirect after completion or cancel.
     pub fn return_url(mut self, value: impl Into<String>) -> Self {
         self.return_url = Some(value.into());
+        self
+    }
+
+    /// Wallets the payer may pay with, in the session currency. Attach only wallets of the customer you signed in: whoever opens the session can spend them. They must belong to one customer, `customer_id` when it is sent (400 `wallet_customer_mismatch`). Needs the `wallet` `hold` permission.
+    pub fn wallet_ids(mut self, value: impl Into<Vec<String>>) -> Self {
+        self.wallet_ids = Some(value.into());
+        self
+    }
+
+    /// Fills this wallet with `amount` once the session is paid. Not with `line_items` or `wallet_ids`.
+    pub fn top_up_wallet_id(mut self, value: impl Into<String>) -> Self {
+        self.top_up_wallet_id = Some(value.into());
         self
     }
 
@@ -1253,4 +1308,28 @@ impl PrepareCheckoutParams {
 pub struct PreparedCheckout {
     pub checkout_session: CheckoutSession,
     pub payment: serde_json::Value,
+}
+
+/// `UseCheckoutWalletParams`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct UseCheckoutWalletParams {
+    /// One of the session's `wallets`; null takes the wallet off the payment.
+    pub wallet_id: Option<String>,
+    /// Pay now with the wallet alone. Refused when the wallet does not cover the payment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+}
+
+impl UseCheckoutWalletParams {
+    /// Starts from the required fields, with every optional field unset.
+    pub fn new(wallet_id: Option<String>) -> Self {
+        Self { wallet_id, confirm: None }
+    }
+
+    /// Pay now with the wallet alone. Refused when the wallet does not cover the payment.
+    pub fn confirm(mut self, value: impl Into<bool>) -> Self {
+        self.confirm = Some(value.into());
+        self
+    }
 }
