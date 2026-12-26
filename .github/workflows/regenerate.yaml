@@ -115,7 +115,7 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: peter-evans/create-pull-request@v7
+      - uses: peter-evans/create-pull-request@v8
         if: steps.spec.outputs.skip != 'true'
         with:
           token: ${{ secrets.SDKGEN_PR_TOKEN || github.token }}
