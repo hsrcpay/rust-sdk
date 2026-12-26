@@ -127,8 +127,7 @@ async fn create_sends_the_body_and_account_query() {
         .account_id("acc_test_1")
         .description(Some("Onboarding".into()))
         .lines(vec![
-            CreateInvoiceParamsLine::new(LineType::Custom, "Setup fee", 1000, Currency::Try)
-                .unit_amount(Some(json!(1000))),
+            CreateInvoiceParamsLine::new(LineType::Custom, "Setup fee", 1000, Currency::Try).unit_amount(Some(1000)),
         ]);
     let invoice = client(&server).invoices().create(params).await.unwrap();
     assert_eq!(invoice.status, InvoiceStatus::Draft);

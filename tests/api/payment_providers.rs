@@ -1,6 +1,6 @@
 use hsrcpay::payment_providers::{
-    ListPaymentProvidersParams, PaymentProviderBrowserWindow, PaymentProviderCountries, RetrievePaymentProviderParams,
-    RetrievePaymentProviderParamsSandboxMode,
+    BooleanText, ListPaymentProvidersParams, PaymentProviderBrowserWindow, PaymentProviderCountries,
+    RetrievePaymentProviderParams,
 };
 use hsrcpay::payments::CreatePaymentParamsPreferencesMethodKind;
 use serde_json::{Value, json};
@@ -49,7 +49,7 @@ async fn list_sends_the_filters_and_a_false_sandbox_mode() {
         .await;
 
     let params = ListPaymentProvidersParams::new()
-        .sandbox_mode(RetrievePaymentProviderParamsSandboxMode::False)
+        .sandbox_mode(BooleanText::False)
         .method_kind(CreatePaymentParamsPreferencesMethodKind::Card)
         .country("TR")
         .query("stri");
@@ -109,9 +109,7 @@ async fn retrieve_sends_the_account_and_the_mode() {
         .mount(&server)
         .await;
 
-    let params = RetrievePaymentProviderParams::new()
-        .account_id("ac_test_1")
-        .sandbox_mode(RetrievePaymentProviderParamsSandboxMode::True);
+    let params = RetrievePaymentProviderParams::new().account_id("ac_test_1").sandbox_mode(BooleanText::True);
     client(&server).payment_providers().retrieve("stripe", params).await.unwrap();
     let request = only_request(&server).await;
     assert_eq!(query(&request), pairs(&[("account_id", "ac_test_1"), ("sandbox_mode", "true")]));

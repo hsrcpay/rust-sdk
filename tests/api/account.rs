@@ -1,16 +1,55 @@
 use hsrcpay::ErrorKind;
 use hsrcpay::account::{
-    AccountAuditLogAction, AccountAuditLogActorType, AccountCountry, AccountSettingsMode, ListAccountActivityParams,
-    ListAccountActivityParamsActorType, ListSettingsAuditParams, UpdateAccountParams, UpdateAccountParamsTimezone,
-    UpdateAccountSettingsParams,
+    AccountAuditLogAction, AccountAuditLogActorType, AccountCountry, AccountPartnerSuspensionLevel,
+    AccountRequirementsStatus, AccountSettingsMode, ListAccountActivityParams, ListAccountActivityParamsActorType,
+    ListSettingsAuditParams, UpdateAccountParams, UpdateAccountParamsTimezone, UpdateAccountSettingsParams,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::common::{body, client, failure, idempotency_key, ok, only_request, pairs, query, requests};
+use crate::common::{
+    assert_generated_idempotency_key, body, client, failure, idempotency_key, ok, only_request, pairs, query, requests,
+};
 
+fn requirement() -> Value {
+    json!({
+        "object": "account_requirement",
+        "id": "req_test_1",
+        "account_id": "ac_test_1",
+        "kind": "company_documents",
+        "kyc": true,
+        "subject": { "type": "account", "id": "ac_test_1" },
+        "asks": ["company_registration"],
+        "effects": [{
+            "id": "eff_1",
+            "stop": "payments.create",
+            "when": { "card_country": "foreign" },
+            "from": "2026-07-13T09:09:18.120Z",
+            "in_force": false,
+        }],
+        "notice": true,
+        "note": "Send the current registration.",
+        "status": "open",
+        "decision_note": null,
+        "next_effect_at": "2026-07-13T09:09:18.120Z",
+        "submitted_at": null,
+        "decided_at": null,
+        "created_at": "2026-06-13T09:09:18.120Z",
+        "updated_at": "2026-06-13T09:09:18.120Z",
+    })
+}
+
+/// What `retrieve` answers: the updated account's fields and the open requirements.
 fn account() -> Value {
+    let mut account = updated_account();
+    account["requirements_status"] = json!("attention_required");
+    account["requirements"] = json!([requirement()]);
+    account["partner_suspension"] = Value::Null;
+    account
+}
+
+fn updated_account() -> Value {
     json!({
         "object": "account",
         "id": "ac_test_1",
@@ -107,12 +146,100 @@ async fn retrieve_reads_the_account() {
     assert_eq!(account.workspace_id, None);
     assert_eq!(account.prod_account_id.as_deref(), Some("ac_live_1"));
     assert_eq!(account.metadata["tier"], "gold");
+    assert_eq!(account.requirements_status, AccountRequirementsStatus::AttentionRequired);
+    assert_eq!(account.requirements[0].id, "req_test_1");
+    assert!(account.partner_suspension.is_none());
+}
+
+#[tokio::test]
+async fn retrieve_reads_a_partner_suspension() {
+    let server = MockServer::start().await;
+    let mut suspended = account();
+    suspended["partner_suspension"] = json!({
+        "partner_id": "ptr_1", "level": "workspace", "reason": "Unpaid plan", "at": "2026-06-13T09:10:40.232Z",
+    });
+    Mock::given(method("GET")).and(path("/v1/accounts/ac_test_1")).respond_with(ok(suspended)).mount(&server).await;
+
+    let account = client(&server).account().retrieve("ac_test_1").await.unwrap();
+    let suspension = account.partner_suspension.unwrap();
+    assert_eq!(suspension.partner_id, "ptr_1");
+    assert_eq!(suspension.level, AccountPartnerSuspensionLevel::Workspace);
+}
+
+#[tokio::test]
+async fn requirements_list_reads_every_requirement() {
+    let server = MockServer::start().await;
+    let mut item = requirement();
+    item["can_submit"] = json!(false);
+    Mock::given(method("GET"))
+        .and(path("/v1/accounts/ac_test_1/requirements"))
+        .respond_with(ok(json!([item])))
+        .mount(&server)
+        .await;
+
+    let requirements = client(&server).account().requirements().list("ac_test_1").await.unwrap();
+    assert_eq!(requirements.len(), 1);
+    assert_eq!(requirements[0].kind, "company_documents");
+    assert_eq!(requirements[0].subject.r#type, "account");
+    let effect = &requirements[0].effects[0];
+    assert_eq!(effect.stop, "payments.create");
+    assert_eq!(effect.when.as_ref().unwrap()["card_country"], "foreign");
+    assert!(!effect.in_force);
+    assert!(!requirements[0].can_submit);
+    assert!(query(&only_request(&server).await).is_empty());
+}
+
+#[tokio::test]
+async fn requirements_retrieve_reads_the_documents() {
+    let server = MockServer::start().await;
+    let mut detail = requirement();
+    detail["can_submit"] = json!(true);
+    detail["documents"] = json!([{
+        "id": "doc_1", "ask": "company_registration", "name": "registration.pdf", "content_type": "application/pdf",
+        "size_bytes": 48213, "created_at": "2026-06-14T09:09:18.120Z",
+    }]);
+    Mock::given(method("GET"))
+        .and(path("/v1/accounts/ac_test_1/requirements/req_test_1"))
+        .respond_with(ok(detail))
+        .mount(&server)
+        .await;
+
+    let requirement = client(&server).account().requirements().retrieve("ac_test_1", "req_test_1").await.unwrap();
+    assert!(requirement.can_submit);
+    assert_eq!(requirement.documents[0].ask, "company_registration");
+    assert_eq!(requirement.documents[0].size_bytes, 48213);
+    only_request(&server).await;
+}
+
+#[tokio::test]
+async fn requirements_submit_posts_without_a_body() {
+    let server = MockServer::start().await;
+    let mut submitted = requirement();
+    submitted["status"] = json!("pending_review");
+    submitted["submitted_at"] = json!("2026-06-14T09:10:00.000Z");
+    Mock::given(method("POST"))
+        .and(path("/v1/accounts/ac_test_1/requirements/req_test_1/submit"))
+        .respond_with(ok(submitted))
+        .mount(&server)
+        .await;
+
+    let requirement = client(&server).account().requirements().submit("ac_test_1", "req_test_1").await.unwrap();
+    assert_eq!(requirement.status, "pending_review");
+    assert_eq!(requirement.submitted_at.as_deref(), Some("2026-06-14T09:10:00.000Z"));
+
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert!(request.body.is_empty());
 }
 
 #[tokio::test]
 async fn update_sends_a_put_with_the_fields() {
     let server = MockServer::start().await;
-    Mock::given(method("PUT")).and(path("/v1/accounts/ac_test_1")).respond_with(ok(account())).mount(&server).await;
+    Mock::given(method("PUT"))
+        .and(path("/v1/accounts/ac_test_1"))
+        .respond_with(ok(updated_account()))
+        .mount(&server)
+        .await;
 
     let mut metadata = hsrcpay::Metadata::new();
     metadata.insert("tier".into(), json!("gold"));

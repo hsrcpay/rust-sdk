@@ -154,7 +154,7 @@ pub struct ListWebhooksParams {
     pub account_id: Option<String>,
     /// `true` adds `stats`: the success rate of the last 24 hours and the failed deliveries waiting for a retry.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_stats: Option<String>,
+    pub include_stats: Option<bool>,
 }
 
 impl ListWebhooksParams {
@@ -170,7 +170,7 @@ impl ListWebhooksParams {
     }
 
     /// `true` adds `stats`: the success rate of the last 24 hours and the failed deliveries waiting for a retry.
-    pub fn include_stats(mut self, value: impl Into<String>) -> Self {
+    pub fn include_stats(mut self, value: impl Into<bool>) -> Self {
         self.include_stats = Some(value.into());
         self
     }

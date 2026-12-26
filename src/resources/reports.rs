@@ -25,7 +25,10 @@ impl<'a> Reports<'a> {
     ///
     /// `GET /v1/reports/payments-summary`
     pub fn payments_summary(&self, params: PaymentsSummaryParams) -> Call<PaymentsSummary> {
-        Call::data(self.http, Request::get(&["v1", "reports", "payments-summary"]).query(&params))
+        let request = Request::get(&["v1", "reports", "payments-summary"])
+            .check(|issues| params.check_patterns("", issues))
+            .query(&params);
+        Call::data(self.http, request)
     }
 
     /// Returns one dataset (`payments`, `refunds` or `disputes`) created in the range as CSV text. Amounts are minor units, times ISO 8601 UTC. A range with more than 20000 rows is refused (400 `report_too_large`).
@@ -33,6 +36,7 @@ impl<'a> Reports<'a> {
     /// `POST /v1/reports/export`
     pub fn export(&self, params: ExportReportParams) -> Call<ReportExport> {
         let request = Request::post(&["v1", "reports", "export"])
+            .check(|issues| params.check_patterns("", issues))
             .query_field("account_id", params.account_id.as_ref())
             .json(&params)
             .idempotent();
@@ -103,6 +107,28 @@ impl PaymentsSummaryParams {
     pub fn currency(mut self, value: impl Into<crate::types::Currency>) -> Self {
         self.currency = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.from {
+            check_pattern!(
+                issues,
+                format!("{path}from"),
+                value,
+                "^(?:(?:[0-9][0-9][2468][048]|[0-9][0-9][13579][26]|[0-9][0-9]0[48]|[02468][048]00|[13579][26]00)-02-29|[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|(?:02)-(?:0[1-9]|1[0-9]|2[0-8])))$",
+                "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            );
+        }
+        if let Some(value) = &self.to {
+            check_pattern!(
+                issues,
+                format!("{path}to"),
+                value,
+                "^(?:(?:[0-9][0-9][2468][048]|[0-9][0-9][13579][26]|[0-9][0-9]0[48]|[02468][048]00|[13579][26]00)-02-29|[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|(?:02)-(?:0[1-9]|1[0-9]|2[0-8])))$",
+                "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            );
+        }
     }
 }
 
@@ -198,6 +224,28 @@ impl ExportReportParams {
     pub fn currency(mut self, value: impl Into<crate::types::Currency>) -> Self {
         self.currency = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.from {
+            check_pattern!(
+                issues,
+                format!("{path}from"),
+                value,
+                "^(?:(?:[0-9][0-9][2468][048]|[0-9][0-9][13579][26]|[0-9][0-9]0[48]|[02468][048]00|[13579][26]00)-02-29|[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|(?:02)-(?:0[1-9]|1[0-9]|2[0-8])))$",
+                "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            );
+        }
+        if let Some(value) = &self.to {
+            check_pattern!(
+                issues,
+                format!("{path}to"),
+                value,
+                "^(?:(?:[0-9][0-9][2468][048]|[0-9][0-9][13579][26]|[0-9][0-9]0[48]|[02468][048]00|[13579][26]00)-02-29|[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|(?:02)-(?:0[1-9]|1[0-9]|2[0-8])))$",
+                "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            );
+        }
     }
 }
 

@@ -4,6 +4,7 @@ use hsrcpay::customers::{
     ListPendingInvoiceItemsParams, ListPendingInvoiceItemsParamsStatus, PendingInvoiceItemInvoiceResultLineType,
     PendingInvoiceItemInvoiceResultStatus, RetrieveCustomerParams, UpdateCustomerAddressParams, UpdateCustomerParams,
 };
+use hsrcpay::payment_providers::BooleanText;
 use hsrcpay::payments::ListPaymentsParamsCustomerOp;
 use hsrcpay::{Currency, ErrorKind};
 use serde_json::{Value, json};
@@ -12,6 +13,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::common::{
     assert_generated_idempotency_key, body, client, created, idempotency_key, ok, only_request, page, pairs, query,
+    requests,
 };
 
 fn address() -> Value {
@@ -132,7 +134,7 @@ async fn retrieve_can_include_the_stats() {
 
     let customer = client(&server)
         .customers()
-        .retrieve("cus_test_1", RetrieveCustomerParams::new().include_stats("true"))
+        .retrieve("cus_test_1", RetrieveCustomerParams::new().include_stats(true))
         .await
         .unwrap();
     let stats = customer.stats.unwrap();
@@ -151,7 +153,8 @@ async fn list_sends_the_filters() {
         .external_reference("crm-1042")
         .email("ada@")
         .email_op(ListPaymentsParamsCustomerOp::StartsWith)
-        .has_active_subscription("true")
+        .guest(BooleanText::False)
+        .has_active_subscription(BooleanText::True)
         .order_by(ListCustomersParamsOrderBy::Name);
     let customers = client(&server).customers().list(params).await.unwrap();
     assert_eq!(customers.data[0].external_reference.as_deref(), Some("crm-1042"));
@@ -161,6 +164,7 @@ async fn list_sends_the_filters() {
         ("email", "ada@"),
         ("email_op", "starts_with"),
         ("external_reference", "crm-1042"),
+        ("guest", "false"),
         ("has_active_subscription", "true"),
         ("order_by", "name"),
     ]);
@@ -178,13 +182,25 @@ async fn update_sends_a_patch_with_the_changed_fields() {
 
     let mut metadata = hsrcpay::Metadata::new();
     metadata.insert("segment".into(), json!("vip"));
-    let params = UpdateCustomerParams::new().name("Ada King").metadata(metadata);
+    let params = UpdateCustomerParams::new().name(Some("Ada King".into())).phone(None).metadata(metadata);
     let customer = client(&server).customers().update("cus_test_1", params).await.unwrap();
     assert_eq!(customer.id, "cus_test_1");
 
     let request = only_request(&server).await;
     assert_eq!(idempotency_key(&request), None);
-    assert_eq!(body(&request), json!({ "name": "Ada King", "metadata": { "segment": "vip" } }));
+    assert_eq!(body(&request), json!({ "name": "Ada King", "phone": null, "metadata": { "segment": "vip" } }));
+}
+
+#[tokio::test]
+async fn a_malformed_email_is_refused_before_sending() {
+    let server = MockServer::start().await;
+    let params = UpdateCustomerParams::new().email("ada.example.com");
+    let error = client(&server).customers().update("cus_test_1", params).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Validation);
+    let text = error.to_string();
+    assert!(text.contains("email must match"), "{text}");
+    assert!(!text.contains("ada.example.com"), "{text}");
+    assert!(requests(&server).await.is_empty(), "nothing was sent");
 }
 
 #[tokio::test]
@@ -316,7 +332,7 @@ async fn pending_invoice_items_add_sends_the_item() {
         .mount(&server)
         .await;
 
-    let params = AddPendingInvoiceItemParams::new("setup-fee-1", "setup", "Setup fee", "1500", Currency::Usd)
+    let params = AddPendingInvoiceItemParams::new("setup-fee-1", "setup", "Setup fee", 1500, Currency::Usd)
         .subscription_id(None)
         .source_type(Some("order".into()));
     let item = client(&server).customers().pending_invoice_items().add("cus_test_1", params).await.unwrap();
@@ -327,7 +343,7 @@ async fn pending_invoice_items_add_sends_the_item() {
     assert_eq!(
         body(&request),
         json!({
-            "key": "setup-fee-1", "group_key": "setup", "description": "Setup fee", "amount": "1500",
+            "key": "setup-fee-1", "group_key": "setup", "description": "Setup fee", "amount": 1500,
             "currency": "USD", "subscription_id": null, "source_type": "order",
         })
     );

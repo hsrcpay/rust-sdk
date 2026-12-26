@@ -102,7 +102,10 @@ impl<'a> PublicCheckoutSessions<'a> {
     ///
     /// `POST /v1/checkout-sessions/token/{token}/prepare`
     pub fn prepare(&self, token: &str, params: PrepareCheckoutParams) -> Call<PreparedCheckout> {
-        let request = Request::post(&["v1", "checkout-sessions", "token", token, "prepare"]).json(&params).idempotent();
+        let request = Request::post(&["v1", "checkout-sessions", "token", token, "prepare"])
+            .check(|issues| params.check_patterns("", issues))
+            .json(&params)
+            .idempotent();
         Call::data(self.http, request)
     }
 
@@ -1161,12 +1164,12 @@ impl SearchCheckoutSessionsParams {
 #[non_exhaustive]
 pub struct UpdateCheckoutAmountParams {
     /// Required when amount_mode is CUSTOMER_INPUT. Must be within min/max bounds.
-    pub amount: serde_json::Value,
+    pub amount: i64,
 }
 
 impl UpdateCheckoutAmountParams {
     /// Starts from the required fields, with every optional field unset.
-    pub fn new(amount: impl Into<serde_json::Value>) -> Self {
+    pub fn new(amount: impl Into<i64>) -> Self {
         Self { amount: amount.into() }
     }
 }
@@ -1279,6 +1282,19 @@ impl PrepareCheckoutParamsPayer {
         self.terms_accepted = Some(value.into());
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.email {
+            check_pattern!(
+                issues,
+                format!("{path}email"),
+                value,
+                "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+\\-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+                "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            );
+        }
+    }
 }
 
 /// `PrepareCheckoutParams`.
@@ -1299,6 +1315,13 @@ impl PrepareCheckoutParams {
     pub fn payer(mut self, value: impl Into<PrepareCheckoutParamsPayer>) -> Self {
         self.payer = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.payer {
+            value.check_patterns(&format!("{path}payer."), issues);
+        }
     }
 }
 

@@ -91,6 +91,7 @@ impl<'a> CreditLedger<'a> {
     /// `POST /v1/customers/{id}/credit-ledger/adjustments`
     pub fn adjust(&self, customer_id: &str, params: AdjustCreditLedgerParams) -> Call<CreditAdjustment> {
         let request = Request::post(&["v1", "customers", customer_id, "credit-ledger", "adjustments"])
+            .check(|issues| params.check_patterns("", issues))
             .query_field("account_id", params.account_id.as_ref())
             .json(&params)
             .idempotent();
@@ -692,8 +693,10 @@ pub struct CreateEntitlementGrantParams {
     pub mode: Option<EntitlementGrantMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<Option<String>>,
+    /// ISO-8601 instant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub starts_at: Option<Option<String>>,
+    /// ISO-8601 instant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<Option<String>>,
 }
@@ -730,13 +733,13 @@ impl CreateEntitlementGrantParams {
         self
     }
 
-    /// Sets `starts_at`.
+    /// ISO-8601 instant.
     pub fn starts_at(mut self, value: Option<String>) -> Self {
         self.starts_at = Some(value);
         self
     }
 
-    /// Sets `expires_at`.
+    /// ISO-8601 instant.
     pub fn expires_at(mut self, value: Option<String>) -> Self {
         self.expires_at = Some(value);
         self
@@ -864,6 +867,20 @@ impl AdjustCreditLedgerParams {
     pub fn account_id(mut self, value: impl Into<String>) -> Self {
         self.account_id = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.idempotency_key;
+            check_pattern!(
+                issues,
+                format!("{path}idempotency_key"),
+                value,
+                "^[A-Za-z0-9_\\-]{1,64}$",
+                "^[A-Za-z0-9_-]{1,64}$"
+            );
+        }
     }
 }
 

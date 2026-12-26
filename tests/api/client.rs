@@ -201,7 +201,7 @@ async fn a_patch_without_idempotency_is_sent_once() {
 
     let error = client(&server)
         .customers()
-        .update("cus_test_1", hsrcpay::customers::UpdateCustomerParams::new().name("Ada"))
+        .update("cus_test_1", hsrcpay::customers::UpdateCustomerParams::new().name(Some("Ada".into())))
         .await
         .unwrap_err();
     assert_eq!(error.status(), Some(503));

@@ -83,7 +83,7 @@ async fn list_sends_the_filters() {
         .mount(&server)
         .await;
 
-    let params = ListPaymentProviderConfigsParams::new().account_id("ac_live_1").include_stats("true");
+    let params = ListPaymentProviderConfigsParams::new().account_id("ac_live_1").include_stats(true);
     let configs = client(&server).payment_provider_configs().list(params).await.unwrap();
     let config = &configs.data[0];
     assert_eq!(config.status, PaymentProviderConfigStatus::Active);

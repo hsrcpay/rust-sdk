@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use hsrcpay::payments::{
-    BrowserDriver, ConfirmPaymentParams, ConfirmPaymentParamsPayerIdentity, ConfirmPaymentParamsPaymentMethod,
-    ConfirmPaymentParamsPaymentMethod1, ConfirmPaymentParamsPaymentMethod1Data,
+    BrowserDriver, CardLookupParams, ConfirmPaymentParams, ConfirmPaymentParamsPayerIdentity,
+    ConfirmPaymentParamsPaymentMethod, ConfirmPaymentParamsPaymentMethod1, ConfirmPaymentParamsPaymentMethod1Data,
     ConfirmPaymentParamsPaymentMethod1Data1, ConfirmPaymentParamsPaymentMethod1Data2,
     ConfirmPaymentParamsPaymentMethod1Data2Brand, ConfirmPaymentParamsPaymentMethod1Data3,
     ConfirmPaymentParamsPaymentMethod1Type, ConfirmPaymentParamsPaymentMethod2, ConfirmPaymentParamsPaymentMethod3,
@@ -221,6 +221,7 @@ async fn retrieve_sends_the_expansions() {
             ("include_charges", "true"),
             ("include_customer", "true"),
             ("include_events", "true"),
+            ("include_payment_method", "false"),
             ("include_routing_plans", "true"),
         ])
     );
@@ -253,6 +254,7 @@ async fn list_sends_the_filters() {
             ("customer", "ada"),
             ("customer_id", "cus_test_1"),
             ("customer_op", "contains"),
+            ("include_charges", "false"),
             ("order_by", "updated_at"),
             ("product_id", "prod_test_1"),
             ("routing_origin", "POLICY"),
@@ -609,6 +611,78 @@ async fn the_public_client_continues() {
     let request = only_request(&server).await;
     assert_eq!(request.headers["authorization"], "Bearer pk_test_mock");
     assert_eq!(body(&request), json!({ "charge_id": "chg_test_1" }));
+}
+
+#[tokio::test]
+async fn lookup_card_sends_the_bin_and_reads_the_card_facts() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/payments/card_lookup"))
+        .respond_with(ok(json!({
+            "object": "card_lookup",
+            "bin": "424242",
+            "card": {
+                "brand": "Visa", "network": "visa", "funding": "credit", "origin": "domestic", "issuer": "Bank",
+                "issuer_country": "TR",
+            },
+            "options": { "installments": [2, 3], "three_ds_required": false },
+            "payable": true,
+            "amount": 2500,
+            "currency": "TRY",
+            "payment_id": null,
+        })))
+        .mount(&server)
+        .await;
+
+    let params = CardLookupParams::new("42424242")
+        .account_id("acc_test_1")
+        .amount(2500)
+        .currency("TRY")
+        .drivers(vec![BrowserDriver::Stripe]);
+    let lookup = client(&server).payments().lookup_card(params).await.unwrap();
+    assert_eq!(lookup.bin, "424242");
+    assert_eq!(lookup.card.network.as_deref(), Some("visa"));
+    assert_eq!(lookup.card.origin, Some(PaymentProviderConfigFeeRuleCardOrigin::Domestic));
+    assert_eq!(lookup.options.installments, [2, 3]);
+    assert!(lookup.payable);
+    assert_eq!(lookup.amount, 2500.0);
+    assert_eq!(lookup.payment_id, None);
+
+    let request = only_request(&server).await;
+    assert_generated_idempotency_key(&request);
+    assert_eq!(query(&request), pairs(&[("account_id", "acc_test_1")]));
+    assert_eq!(body(&request), json!({ "bin": "42424242", "amount": 2500, "currency": "TRY", "drivers": ["stripe"] }));
+}
+
+#[tokio::test]
+async fn lookup_card_refuses_a_full_card_number_without_repeating_it() {
+    let server = MockServer::start().await;
+    let error = client(&server).payments().lookup_card(CardLookupParams::new("4242424242424242")).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Validation);
+    for text in [error.to_string(), format!("{error:?}")] {
+        assert!(text.contains("bin must match"), "{text}");
+        assert!(!text.contains("4242"), "{text}");
+    }
+    assert!(requests(&server).await.is_empty(), "nothing was sent");
+}
+
+#[tokio::test]
+async fn confirm_checks_the_card_fields_before_sending() {
+    let server = MockServer::start().await;
+    let card = ConfirmPaymentParamsPaymentMethod1Data1::new("Ada Lovelace", "4242424242424242", "13", "2030").cvv("12");
+    let method =
+        ConfirmPaymentParamsPaymentMethod::ConfirmPaymentParamsPaymentMethod1(ConfirmPaymentParamsPaymentMethod1::new(
+            ConfirmPaymentParamsPaymentMethod1Type::Card,
+            ConfirmPaymentParamsPaymentMethod1Data::ConfirmPaymentParamsPaymentMethod1Data1(card),
+        ));
+    let params = ConfirmPaymentParams::new().payment_method(method);
+    let error = client(&server).payments().confirm("pmt_test_1", params).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Validation);
+    let text = error.to_string();
+    assert!(text.contains("payment_method.data.month must match"), "{text}");
+    assert!(text.contains("payment_method.data.cvv must match"), "{text}");
+    assert!(!text.contains("4242"), "{text}");
+    assert!(requests(&server).await.is_empty(), "nothing was sent");
 }
 
 #[tokio::test]

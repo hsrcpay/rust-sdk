@@ -41,6 +41,11 @@ impl<'a> AccountResource<'a> {
         CheckoutConfigurations { http: self.http }
     }
 
+    /// The `account.requirements` API.
+    pub fn requirements(&self) -> AccountRequirements<'a> {
+        AccountRequirements { http: self.http }
+    }
+
     /// Get account
     ///
     /// `GET /v1/accounts/{id}`
@@ -51,7 +56,7 @@ impl<'a> AccountResource<'a> {
     /// Update account
     ///
     /// `PUT /v1/accounts/{id}`
-    pub fn update(&self, account_id: &str, params: UpdateAccountParams) -> Call<Account> {
+    pub fn update(&self, account_id: &str, params: UpdateAccountParams) -> Call<AccountUpdateResult> {
         Call::data(self.http, Request::put(&["v1", "accounts", account_id]).json(&params))
     }
 
@@ -103,7 +108,10 @@ impl<'a> AccountActivity<'a> {
     ///
     /// `GET /v1/accounts/{id}/activity`
     pub fn list(&self, account_id: &str, params: ListAccountActivityParams) -> Call<AccountActivityPage> {
-        Call::data(self.http, Request::get(&["v1", "accounts", account_id, "activity"]).query(&params))
+        let request = Request::get(&["v1", "accounts", account_id, "activity"])
+            .check(|issues| params.check_patterns("", issues))
+            .query(&params);
+        Call::data(self.http, request)
     }
 
     /// Get account activity event
@@ -148,6 +156,7 @@ impl<'a> CheckoutConfigurations<'a> {
     /// `PATCH /v1/checkout-configuration`
     pub fn update(&self, params: CheckoutConfigurationPatchParams) -> Call<CheckoutConfiguration> {
         let request = Request::patch(&["v1", "checkout-configuration"])
+            .check(|issues| params.check_patterns("", issues))
             .query_field("account_id", params.account_id.as_ref())
             .json(&params)
             .no_retry();
@@ -162,6 +171,37 @@ impl<'a> CheckoutConfigurations<'a> {
     }
 }
 
+/// The `account.requirements` API.
+#[derive(Debug, Clone, Copy)]
+pub struct AccountRequirements<'a> {
+    pub(crate) http: &'a HttpClient,
+}
+
+impl<'a> AccountRequirements<'a> {
+    /// What HSRCPay asked of the account, closed requirements included, newest first.
+    ///
+    /// `GET /v1/accounts/{id}/requirements`
+    pub fn list(&self, account_id: &str) -> Call<Vec<AccountRequirementListResult>> {
+        Call::data(self.http, Request::get(&["v1", "accounts", account_id, "requirements"]))
+    }
+
+    /// One requirement with the names of the documents already uploaded for it.
+    ///
+    /// `GET /v1/accounts/{id}/requirements/{requirement_id}`
+    pub fn retrieve(&self, account_id: &str, requirement_id: &str) -> Call<AccountRequirementRetrieveResult> {
+        Call::data(self.http, Request::get(&["v1", "accounts", account_id, "requirements", requirement_id]))
+    }
+
+    /// Sends the uploaded documents for review (`pending_review`). Effects do not change: what has a date still starts on it until HSRCPay accepts the requirement.
+    ///
+    /// `POST /v1/accounts/{id}/requirements/{requirement_id}/submit`
+    pub fn submit(&self, account_id: &str, requirement_id: &str) -> Call<AccountRequirement> {
+        let request =
+            Request::post(&["v1", "accounts", account_id, "requirements", requirement_id, "submit"]).idempotent();
+        Call::data(self.http, request)
+    }
+}
+
 string_enum! {
     /// Values of `AccountCountry`.
     pub enum AccountCountry {
@@ -169,6 +209,28 @@ string_enum! {
         Us = "US",
         /// `TR`.
         Tr = "TR",
+    }
+}
+
+string_enum! {
+    /// `restricted`: a requirement stops something of the whole account now. `attention_required`: at least one requirement is not closed. `clear`: none.
+    pub enum AccountRequirementsStatus {
+        /// `clear`.
+        Clear = "clear",
+        /// `attention_required`.
+        AttentionRequired = "attention_required",
+        /// `restricted`.
+        Restricted = "restricted",
+    }
+}
+
+string_enum! {
+    /// Values of `AccountPartnerSuspensionLevel`.
+    pub enum AccountPartnerSuspensionLevel {
+        /// `workspace`.
+        Workspace = "workspace",
+        /// `account`.
+        Account = "account",
     }
 }
 
@@ -299,6 +361,71 @@ pub struct Account {
     pub created_at: String,
     pub updated_at: String,
     pub object: String,
+    /// `restricted`: a requirement stops something of the whole account now. `attention_required`: at least one requirement is not closed. `clear`: none.
+    pub requirements_status: AccountRequirementsStatus,
+    /// Requirements that are not accepted or canceled, oldest first.
+    pub requirements: Vec<AccountRequirement>,
+    /// The partner of the account stopped new payments: of this account, or of its whole workspace. Renewals wait; refunds and payments already running go on. Only the partner or HSRCPay lifts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partner_suspension: Option<AccountPartnerSuspension>,
+}
+
+/// `AccountRequirement`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountRequirement {
+    pub object: String,
+    pub id: String,
+    pub account_id: String,
+    pub kind: String,
+    pub kyc: bool,
+    pub subject: AccountRequirementSubject,
+    pub asks: Vec<String>,
+    pub effects: Vec<AccountRequirementEffect>,
+    pub notice: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_effect_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// `AccountRequirementSubject`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountRequirementSubject {
+    pub r#type: String,
+    pub id: String,
+}
+
+/// `AccountRequirementEffect`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountRequirementEffect {
+    pub id: String,
+    pub stop: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<std::collections::BTreeMap<String, String>>,
+    pub from: serde_json::Value,
+    pub in_force: bool,
+}
+
+/// The partner of the account stopped new payments: of this account, or of its whole workspace. Renewals wait; refunds and payments already running go on. Only the partner or HSRCPay lifts it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountPartnerSuspension {
+    pub partner_id: String,
+    pub level: AccountPartnerSuspensionLevel,
+    pub reason: String,
+    pub at: String,
 }
 
 /// `UpdateAccountParams`.
@@ -344,6 +471,27 @@ impl UpdateAccountParams {
         self.metadata = Some(value.into());
         self
     }
+}
+
+/// `AccountUpdateResult`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountUpdateResult {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    pub name: String,
+    pub country: AccountCountry,
+    pub timezone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prod_account_id: Option<String>,
+    pub deleted: bool,
+    #[serde(default)]
+    pub metadata: crate::types::Metadata,
+    pub platform_billing_currency: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub object: String,
 }
 
 /// `AccountSettings`.
@@ -582,6 +730,31 @@ impl ListAccountActivityParams {
     pub fn actor_id(mut self, value: impl Into<String>) -> Self {
         self.actor_id = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.from {
+            check_pattern!(
+                issues,
+                format!("{path}from"),
+                value,
+                "^(?:(?:[0-9][0-9][2468][048]|[0-9][0-9][13579][26]|[0-9][0-9]0[48]|[02468][048]00|[13579][26]00)-02-29|[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|(?:02)-(?:0[1-9]|1[0-9]|2[0-8])))T(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?(?:Z|([+\\-](?:[01][0-9]|2[0-3]):[0-5][0-9])))$",
+                "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            );
+        }
+        if let Some(value) = &self.to {
+            check_pattern!(
+                issues,
+                format!("{path}to"),
+                value,
+                "^(?:(?:[0-9][0-9][2468][048]|[0-9][0-9][13579][26]|[0-9][0-9]0[48]|[02468][048]00|[13579][26]00)-02-29|[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|(?:02)-(?:0[1-9]|1[0-9]|2[0-8])))T(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?(?:Z|([+\\-](?:[01][0-9]|2[0-3]):[0-5][0-9])))$",
+                "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            );
+        }
+        if let Some(value) = &self.starting_after {
+            check_pattern!(issues, format!("{path}starting_after"), value, "^[0-9]+$", "^\\d+$");
+        }
     }
 }
 
@@ -1015,6 +1188,22 @@ impl CheckoutConfigurationPatchParamsBrand {
         self.background_image_url = Some(value);
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(Some(value)) = &self.color_primary {
+            check_pattern!(issues, format!("{path}color_primary"), value, "^#[0-9a-f]{6}$", "^#[0-9a-f]{6}$");
+        }
+        if let Some(Some(value)) = &self.color_accent {
+            check_pattern!(issues, format!("{path}color_accent"), value, "^#[0-9a-f]{6}$", "^#[0-9a-f]{6}$");
+        }
+        if let Some(Some(value)) = &self.color_background {
+            check_pattern!(issues, format!("{path}color_background"), value, "^#[0-9a-f]{6}$", "^#[0-9a-f]{6}$");
+        }
+        if let Some(Some(value)) = &self.color_text {
+            check_pattern!(issues, format!("{path}color_text"), value, "^#[0-9a-f]{6}$", "^#[0-9a-f]{6}$");
+        }
+    }
 }
 
 /// `CheckoutConfigurationPatchParamsTexts`.
@@ -1194,6 +1383,14 @@ impl CheckoutConfigurationPatchParamsCustomField {
             required: required.into(),
             placeholder,
             options: options.into(),
+        }
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.key;
+            check_pattern!(issues, format!("{path}key"), value, "^[a-z][a-z0-9_]{0,39}$", "^[a-z][a-z0-9_]{0,39}$");
         }
     }
 }
@@ -1528,6 +1725,19 @@ impl CheckoutConfigurationPatchParamsSupport {
         self.phone = Some(value);
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(Some(value)) = &self.email {
+            check_pattern!(
+                issues,
+                format!("{path}email"),
+                value,
+                "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+\\-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+                "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            );
+        }
+    }
 }
 
 /// `CheckoutConfigurationPatchParams`.
@@ -1679,6 +1889,21 @@ impl CheckoutConfigurationPatchParams {
         self.expected_version = Some(value.into());
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.brand {
+            value.check_patterns(&format!("{path}brand."), issues);
+        }
+        if let Some(value) = &self.custom_fields {
+            for (index0, value) in value.iter().enumerate() {
+                value.check_patterns(&format!("{path}custom_fields[{index0}]."), issues);
+            }
+        }
+        if let Some(value) = &self.support {
+            value.check_patterns(&format!("{path}support."), issues);
+        }
+    }
 }
 
 /// `ResetCheckoutConfigurationParams`.
@@ -1701,4 +1926,77 @@ impl ResetCheckoutConfigurationParams {
         self.account_id = Some(value.into());
         self
     }
+}
+
+/// `AccountRequirementRetrieveResult`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountRequirementRetrieveResult {
+    pub object: String,
+    pub id: String,
+    pub account_id: String,
+    pub kind: String,
+    pub kyc: bool,
+    pub subject: AccountRequirementSubject,
+    pub asks: Vec<String>,
+    pub effects: Vec<AccountRequirementEffect>,
+    pub notice: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_effect_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    /// This caller may upload documents and submit now: the requirement waits for the merchant and the caller may update the account.
+    pub can_submit: bool,
+    pub documents: Vec<AccountRequirementRetrieveResultDocument>,
+}
+
+/// `AccountRequirementRetrieveResultDocument`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountRequirementRetrieveResultDocument {
+    pub id: String,
+    pub ask: String,
+    pub name: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub created_at: String,
+}
+
+/// `AccountRequirementListResult`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountRequirementListResult {
+    pub object: String,
+    pub id: String,
+    pub account_id: String,
+    pub kind: String,
+    pub kyc: bool,
+    pub subject: AccountRequirementSubject,
+    pub asks: Vec<String>,
+    pub effects: Vec<AccountRequirementEffect>,
+    pub notice: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_effect_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    /// This caller may upload documents and submit now: the requirement waits for the merchant and the caller may update the account.
+    pub can_submit: bool,
 }

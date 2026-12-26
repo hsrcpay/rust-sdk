@@ -300,9 +300,11 @@ pub struct CreateInvoiceParamsLine {
     pub quantity: Option<Option<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity_decimal: Option<Option<serde_json::Value>>,
+    /// Minor units.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub unit_amount: Option<Option<serde_json::Value>>,
-    pub amount: serde_json::Value,
+    pub unit_amount: Option<Option<i64>>,
+    /// Minor units.
+    pub amount: i64,
     pub currency: crate::types::Currency,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subscription_id: Option<Option<String>>,
@@ -310,10 +312,12 @@ pub struct CreateInvoiceParamsLine {
     pub subscription_item_id: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price_id: Option<Option<String>>,
+    /// ISO-8601 instant. Start of the period the line covers; shown on the invoice.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub period_start: Option<Option<serde_json::Value>>,
+    pub period_start: Option<Option<String>>,
+    /// ISO-8601 instant. End of the period the line covers, not before `period_start`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub period_end: Option<Option<serde_json::Value>>,
+    pub period_end: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter_id: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -331,7 +335,7 @@ impl CreateInvoiceParamsLine {
     pub fn new(
         r#type: impl Into<crate::resources::customers::PendingInvoiceItemInvoiceResultLineType>,
         description: impl Into<String>,
-        amount: impl Into<serde_json::Value>,
+        amount: impl Into<i64>,
         currency: impl Into<crate::types::Currency>,
     ) -> Self {
         Self {
@@ -367,8 +371,8 @@ impl CreateInvoiceParamsLine {
         self
     }
 
-    /// Sets `unit_amount`.
-    pub fn unit_amount(mut self, value: Option<serde_json::Value>) -> Self {
+    /// Minor units.
+    pub fn unit_amount(mut self, value: Option<i64>) -> Self {
         self.unit_amount = Some(value);
         self
     }
@@ -391,14 +395,14 @@ impl CreateInvoiceParamsLine {
         self
     }
 
-    /// Sets `period_start`.
-    pub fn period_start(mut self, value: Option<serde_json::Value>) -> Self {
+    /// ISO-8601 instant. Start of the period the line covers; shown on the invoice.
+    pub fn period_start(mut self, value: Option<String>) -> Self {
         self.period_start = Some(value);
         self
     }
 
-    /// Sets `period_end`.
-    pub fn period_end(mut self, value: Option<serde_json::Value>) -> Self {
+    /// ISO-8601 instant. End of the period the line covers, not before `period_start`.
+    pub fn period_end(mut self, value: Option<String>) -> Self {
         self.period_end = Some(value);
         self
     }
@@ -447,6 +451,7 @@ pub struct CreateInvoiceParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<crate::resources::customers::PendingInvoiceItemInvoiceResultReason>,
     pub currency: crate::types::Currency,
+    /// ISO-8601 instant the customer pays by; without it the billing settings decide when the invoice is finalized. A past one makes the invoice overdue as soon as it is open. An invoice that is charged automatically cannot be finalized before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_at: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -494,7 +499,7 @@ impl CreateInvoiceParams {
         self
     }
 
-    /// Sets `due_at`.
+    /// ISO-8601 instant the customer pays by; without it the billing settings decide when the invoice is finalized. A past one makes the invoice overdue as soon as it is open. An invoice that is charged automatically cannot be finalized before it.
     pub fn due_at(mut self, value: Option<String>) -> Self {
         self.due_at = Some(value);
         self
@@ -523,6 +528,7 @@ impl CreateInvoiceParams {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct UpdateInvoiceParamsInvoice {
+    /// ISO-8601 instant the customer pays by; without it the billing settings decide when the invoice is finalized. A past one makes the invoice overdue as soon as it is open. An invoice that is charged automatically cannot be finalized before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_at: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -540,7 +546,7 @@ impl UpdateInvoiceParamsInvoice {
         Self { due_at: None, description: None, collection_behavior: None, metadata: None }
     }
 
-    /// Sets `due_at`.
+    /// ISO-8601 instant the customer pays by; without it the billing settings decide when the invoice is finalized. A past one makes the invoice overdue as soon as it is open. An invoice that is charged automatically cannot be finalized before it.
     pub fn due_at(mut self, value: Option<String>) -> Self {
         self.due_at = Some(value);
         self
@@ -680,10 +686,12 @@ pub struct UpdateInvoiceLineItemParamsLine {
     pub quantity: Option<Option<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity_decimal: Option<Option<serde_json::Value>>,
+    /// Minor units.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub unit_amount: Option<Option<serde_json::Value>>,
+    pub unit_amount: Option<Option<i64>>,
+    /// Minor units.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub amount: Option<serde_json::Value>,
+    pub amount: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<crate::types::Currency>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -692,10 +700,12 @@ pub struct UpdateInvoiceLineItemParamsLine {
     pub subscription_item_id: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price_id: Option<Option<String>>,
+    /// ISO-8601 instant. Start of the period the line covers; shown on the invoice.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub period_start: Option<Option<serde_json::Value>>,
+    pub period_start: Option<Option<String>>,
+    /// ISO-8601 instant. End of the period the line covers, not before `period_start`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub period_end: Option<Option<serde_json::Value>>,
+    pub period_end: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter_id: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -759,14 +769,14 @@ impl UpdateInvoiceLineItemParamsLine {
         self
     }
 
-    /// Sets `unit_amount`.
-    pub fn unit_amount(mut self, value: Option<serde_json::Value>) -> Self {
+    /// Minor units.
+    pub fn unit_amount(mut self, value: Option<i64>) -> Self {
         self.unit_amount = Some(value);
         self
     }
 
-    /// Sets `amount`.
-    pub fn amount(mut self, value: impl Into<serde_json::Value>) -> Self {
+    /// Minor units.
+    pub fn amount(mut self, value: impl Into<i64>) -> Self {
         self.amount = Some(value.into());
         self
     }
@@ -795,14 +805,14 @@ impl UpdateInvoiceLineItemParamsLine {
         self
     }
 
-    /// Sets `period_start`.
-    pub fn period_start(mut self, value: Option<serde_json::Value>) -> Self {
+    /// ISO-8601 instant. Start of the period the line covers; shown on the invoice.
+    pub fn period_start(mut self, value: Option<String>) -> Self {
         self.period_start = Some(value);
         self
     }
 
-    /// Sets `period_end`.
-    pub fn period_end(mut self, value: Option<serde_json::Value>) -> Self {
+    /// ISO-8601 instant. End of the period the line covers, not before `period_start`.
+    pub fn period_end(mut self, value: Option<String>) -> Self {
         self.period_end = Some(value);
         self
     }
@@ -860,9 +870,11 @@ pub struct AddInvoiceLineItemParams {
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity: Option<f64>,
+    /// Minor units.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub unit_amount: Option<Option<serde_json::Value>>,
-    pub amount: serde_json::Value,
+    pub unit_amount: Option<Option<i64>>,
+    /// Minor units.
+    pub amount: i64,
     pub currency: crate::types::Currency,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subscription_id: Option<Option<String>>,
@@ -870,10 +882,12 @@ pub struct AddInvoiceLineItemParams {
     pub subscription_item_id: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price_id: Option<Option<String>>,
+    /// ISO-8601 instant. Start of the period the line covers; shown on the invoice.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub period_start: Option<Option<serde_json::Value>>,
+    pub period_start: Option<Option<String>>,
+    /// ISO-8601 instant. End of the period the line covers, not before `period_start`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub period_end: Option<Option<serde_json::Value>>,
+    pub period_end: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::types::Metadata>,
 }
@@ -883,7 +897,7 @@ impl AddInvoiceLineItemParams {
     pub fn new(
         r#type: impl Into<crate::resources::customers::PendingInvoiceItemInvoiceResultLineType>,
         description: impl Into<String>,
-        amount: impl Into<serde_json::Value>,
+        amount: impl Into<i64>,
         currency: impl Into<crate::types::Currency>,
     ) -> Self {
         Self {
@@ -908,8 +922,8 @@ impl AddInvoiceLineItemParams {
         self
     }
 
-    /// Sets `unit_amount`.
-    pub fn unit_amount(mut self, value: Option<serde_json::Value>) -> Self {
+    /// Minor units.
+    pub fn unit_amount(mut self, value: Option<i64>) -> Self {
         self.unit_amount = Some(value);
         self
     }
@@ -932,14 +946,14 @@ impl AddInvoiceLineItemParams {
         self
     }
 
-    /// Sets `period_start`.
-    pub fn period_start(mut self, value: Option<serde_json::Value>) -> Self {
+    /// ISO-8601 instant. Start of the period the line covers; shown on the invoice.
+    pub fn period_start(mut self, value: Option<String>) -> Self {
         self.period_start = Some(value);
         self
     }
 
-    /// Sets `period_end`.
-    pub fn period_end(mut self, value: Option<serde_json::Value>) -> Self {
+    /// ISO-8601 instant. End of the period the line covers, not before `period_start`.
+    pub fn period_end(mut self, value: Option<String>) -> Self {
         self.period_end = Some(value);
         self
     }

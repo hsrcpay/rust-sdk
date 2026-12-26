@@ -25,8 +25,10 @@ cargo add hsrcpay
 Rust 1.85 or newer. TLS uses rustls by default; for the platform's TLS library:
 
 ```toml
-hsrcpay = { version = "1", default-features = false, features = ["native-tls"] }
+hsrcpay = { version = "2", default-features = false, features = ["native-tls"] }
 ```
+
+Coming from 1.x? See [Upgrading from 1.x](#upgrading-from-1x).
 
 ## Quick start
 
@@ -95,9 +97,12 @@ A client is cheap to clone; every clone shares one connection pool.
 | Catalog | `products()` with `prices()` and `features()`; `prices()`, `features()` |
 | Checkout | `checkout_sessions()`, `payment_links()` |
 | Billing | `subscriptions()` with `changes()`, `invoices()` with `lines()`, `billing_settings()`, `meters()`, `meter_events()` |
-| Account | `account()` with `settings()` and `activity()`; `webhooks()` with `deliveries()`; `reports()`, `search()` |
+| Account | `account()` with `settings()`, `activity()` and `requirements()`; `webhooks()` with `deliveries()`; `reports()`, `search()` |
 
 `PublicClient` has `payments()` and `checkout_sessions()`, with only the calls a publishable key may make.
+
+`payments().lookup_card` takes the first 6 to 8 digits of a card number and returns the card facts and installment
+counts. A full card number is refused before anything is sent.
 
 `payments()` also has `prepare` (take the card once: card and risk facts, installment counts, a dry run of the route),
 `preparations().retrieve` and `r#continue` (after the browser ran a `client_confirm` next action). Confirm takes
@@ -157,6 +162,9 @@ An API error is `Error::Api(ApiError)` with `status`, `message`, `type`, `error_
 from `{ "error": { "type", "code", "message", "param", "request_id" } }`. A declined card is not an error: `confirm`
 succeeds and `confirm_result.ok` is `false`.
 
+A value that breaks a text pattern of the API (an email, a card's expiry month) is an `Error::Validation`: nothing is
+sent, and the message names the field but never the value.
+
 ## Retries and idempotency
 
 A call that fails on the network, times out, or is answered with `429`, `502`, `503` or `504` is sent again with
@@ -192,6 +200,23 @@ same when a delivery is retried. `WebhookEvent<T>` parses `data` into your own t
 The API can add fields and enum values at any time. Response structs ignore fields they do not know and enums keep
 an unknown value in an `Unknown` variant, so a running integration keeps working. Structs and enums are
 `#[non_exhaustive]`: build parameters with `::new(..)` and the chained setters.
+
+## Upgrading from 1.x
+
+| 1.x | 2.0 |
+| --- | --- |
+| `UpdateCustomerParams` has `address`, `city`, `state`, `zip` | removed; use `customers().addresses()` |
+| `UpdateCustomerParams::name`, `phone`, `country` take text | take `Option<String>`; `None` clears the field |
+| `amount`, `unit_amount` and `max_amount` of checkout amounts, customer credits, pending invoice items and invoice lines take any JSON value | integers in minor units |
+| `fixed_amount`, `customer_input_min`, `customer_input_max` and `customer_input_preset` of payment links take any JSON value | text of digits, `"2900"`; on update, `customer_input_min` and `customer_input_max` take `Option<String>` and `None` removes the limit |
+| `period_start`, `period_end` of invoice lines and `billing_cycle_anchor` take any JSON value | `Option<String>`, an ISO 8601 instant |
+| `include_stats("true")`, `include_archived("true")` | `include_stats(true)`, `include_archived(true)` |
+| `guest("true")`, `has_active_subscription("true")` | still compile; the fields are now `payment_providers::BooleanText` |
+| `RetrievePaymentProviderParamsSandboxMode` | `BooleanText` |
+| `account().update(..)` returns `Account` | returns `AccountUpdateResult`, without the requirement fields |
+| `preferences.card` of a confirmation is `CreatePaymentParamsPreferencesCard` | `ConfirmPaymentParamsPreferencesCard` |
+| a flag set to `false` is left out of the query | it is sent as `false` |
+| patterns are checked by the API | checked before sending, `Error::Validation` |
 
 ## Links
 

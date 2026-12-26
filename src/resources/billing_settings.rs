@@ -33,6 +33,7 @@ impl<'a> BillingSettingsResource<'a> {
     /// `PATCH /v1/billing/settings`
     pub fn update(&self, params: UpdateBillingSettingsParams) -> Call<BillingSettings> {
         let request = Request::patch(&["v1", "billing", "settings"])
+            .check(|issues| params.check_patterns("", issues))
             .query_field("account_id", params.account_id.as_ref())
             .json(&params)
             .no_retry();
@@ -346,6 +347,19 @@ impl UpdateBillingSettingsParamsInvoice {
         self.number_prefix = Some(value.into());
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.number_prefix {
+            check_pattern!(
+                issues,
+                format!("{path}number_prefix"),
+                value,
+                "^[A-Z0-9][A-Z0-9\\-]{0,11}$",
+                "^[A-Z0-9][A-Z0-9-]{0,11}$"
+            );
+        }
+    }
 }
 
 /// `UpdateBillingSettingsParamsCustomerEmails`.
@@ -509,5 +523,12 @@ impl UpdateBillingSettingsParams {
     pub fn customer_emails(mut self, value: impl Into<UpdateBillingSettingsParamsCustomerEmails>) -> Self {
         self.customer_emails = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.invoice {
+            value.check_patterns(&format!("{path}invoice."), issues);
+        }
     }
 }

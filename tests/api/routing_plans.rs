@@ -90,7 +90,10 @@ async fn retrieve_sends_the_expansions() {
     assert_eq!(payment.routing_origin, Some(PaymentRoutingOrigin::Policy));
 
     let request = only_request(&server).await;
-    assert_eq!(query(&request), pairs(&[("include_charges", "true"), ("include_payment", "true")]));
+    assert_eq!(
+        query(&request),
+        pairs(&[("include_attempts", "false"), ("include_charges", "true"), ("include_payment", "true")])
+    );
 }
 
 #[tokio::test]

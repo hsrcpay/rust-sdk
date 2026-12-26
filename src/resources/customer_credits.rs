@@ -197,7 +197,8 @@ pub struct CustomerCreditTransaction {
 #[non_exhaustive]
 pub struct IssueCustomerCreditParams {
     pub currency: crate::types::Currency,
-    pub amount: serde_json::Value,
+    /// Minor units.
+    pub amount: i64,
     pub reason: CustomerCreditTransactionReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subscription_change_id: Option<Option<String>>,
@@ -209,7 +210,7 @@ impl IssueCustomerCreditParams {
     /// Starts from the required fields, with every optional field unset.
     pub fn new(
         currency: impl Into<crate::types::Currency>,
-        amount: impl Into<serde_json::Value>,
+        amount: impl Into<i64>,
         reason: impl Into<CustomerCreditTransactionReason>,
     ) -> Self {
         Self {
@@ -239,8 +240,9 @@ impl IssueCustomerCreditParams {
 #[non_exhaustive]
 pub struct ApplyCustomerCreditParams {
     pub invoice_id: String,
+    /// Minor units.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_amount: Option<serde_json::Value>,
+    pub max_amount: Option<i64>,
 }
 
 impl ApplyCustomerCreditParams {
@@ -249,8 +251,8 @@ impl ApplyCustomerCreditParams {
         Self { invoice_id: invoice_id.into(), max_amount: None }
     }
 
-    /// Sets `max_amount`.
-    pub fn max_amount(mut self, value: impl Into<serde_json::Value>) -> Self {
+    /// Minor units.
+    pub fn max_amount(mut self, value: impl Into<i64>) -> Self {
         self.max_amount = Some(value.into());
         self
     }
@@ -261,7 +263,8 @@ impl ApplyCustomerCreditParams {
 #[non_exhaustive]
 pub struct AdjustCustomerCreditParams {
     pub currency: crate::types::Currency,
-    pub amount: serde_json::Value,
+    /// Minor units; negative takes credit away.
+    pub amount: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<CustomerCreditTransactionReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -270,7 +273,7 @@ pub struct AdjustCustomerCreditParams {
 
 impl AdjustCustomerCreditParams {
     /// Starts from the required fields, with every optional field unset.
-    pub fn new(currency: impl Into<crate::types::Currency>, amount: impl Into<serde_json::Value>) -> Self {
+    pub fn new(currency: impl Into<crate::types::Currency>, amount: impl Into<i64>) -> Self {
         Self { currency: currency.into(), amount: amount.into(), reason: None, metadata: None }
     }
 

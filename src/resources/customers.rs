@@ -47,6 +47,7 @@ impl<'a> Customers<'a> {
     /// `POST /v1/customers`
     pub fn create(&self, params: CreateCustomerParams) -> Call<Customer> {
         let request = Request::post(&["v1", "customers"])
+            .check(|issues| params.check_patterns("", issues))
             .query_field("account_id", params.account_id.as_ref())
             .json(&params)
             .idempotent();
@@ -67,11 +68,15 @@ impl<'a> Customers<'a> {
         Call::page(self.http, Request::get(&["v1", "customers"]).query(&params))
     }
 
-    /// Partial update of profile, contact, address fields, and metadata.
+    /// Partial update of profile, contact and metadata. A field left out keeps its value; `null` clears `name`, `phone` or `country`. Addresses have their own routes under `/v1/customers/{id}/addresses`.
     ///
     /// `PATCH /v1/customers/{id}`
     pub fn update(&self, customer_id: &str, params: UpdateCustomerParams) -> Call<Customer> {
-        Call::data(self.http, Request::patch(&["v1", "customers", customer_id]).json(&params).no_retry())
+        let request = Request::patch(&["v1", "customers", customer_id])
+            .check(|issues| params.check_patterns("", issues))
+            .json(&params)
+            .no_retry();
+        Call::data(self.http, request)
     }
 
     /// Soft-deletes a customer that is not a guest checkout identity.
@@ -292,7 +297,7 @@ string_enum! {
 pub struct RetrieveCustomerParams {
     /// `true` adds `stats` to the customer.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_stats: Option<String>,
+    pub include_stats: Option<bool>,
 }
 
 impl RetrieveCustomerParams {
@@ -302,7 +307,7 @@ impl RetrieveCustomerParams {
     }
 
     /// `true` adds `stats` to the customer.
-    pub fn include_stats(mut self, value: impl Into<String>) -> Self {
+    pub fn include_stats(mut self, value: impl Into<bool>) -> Self {
         self.include_stats = Some(value.into());
         self
     }
@@ -437,13 +442,13 @@ pub struct ListCustomersParams {
     pub country: Option<String>,
     /// `true` only guest customers, `false` only registered ones.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub guest: Option<String>,
+    pub guest: Option<crate::resources::payment_providers::BooleanText>,
     /// `true` only customers with a live subscription (`ACTIVE`, `TRIALING`, `PAST_DUE`), `false` only those without.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub has_active_subscription: Option<String>,
+    pub has_active_subscription: Option<crate::resources::payment_providers::BooleanText>,
     /// `true` adds `stats` to every customer.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_stats: Option<String>,
+    pub include_stats: Option<bool>,
     /// ISO-8601 instant, included.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_from: Option<String>,
@@ -552,19 +557,22 @@ impl ListCustomersParams {
     }
 
     /// `true` only guest customers, `false` only registered ones.
-    pub fn guest(mut self, value: impl Into<String>) -> Self {
+    pub fn guest(mut self, value: impl Into<crate::resources::payment_providers::BooleanText>) -> Self {
         self.guest = Some(value.into());
         self
     }
 
     /// `true` only customers with a live subscription (`ACTIVE`, `TRIALING`, `PAST_DUE`), `false` only those without.
-    pub fn has_active_subscription(mut self, value: impl Into<String>) -> Self {
+    pub fn has_active_subscription(
+        mut self,
+        value: impl Into<crate::resources::payment_providers::BooleanText>,
+    ) -> Self {
         self.has_active_subscription = Some(value.into());
         self
     }
 
     /// `true` adds `stats` to every customer.
-    pub fn include_stats(mut self, value: impl Into<String>) -> Self {
+    pub fn include_stats(mut self, value: impl Into<bool>) -> Self {
         self.include_stats = Some(value.into());
         self
     }
@@ -789,6 +797,19 @@ impl CreateCustomerParams {
         self.addresses = Some(value.into());
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(Some(value)) = &self.email {
+            check_pattern!(
+                issues,
+                format!("{path}email"),
+                value,
+                "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+\\-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+                "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            );
+        }
+    }
 }
 
 /// `UpdateCustomerParams`.
@@ -796,21 +817,13 @@ impl CreateCustomerParams {
 #[non_exhaustive]
 pub struct UpdateCustomerParams {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    pub name: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub phone: Option<String>,
+    pub phone: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub address: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub city: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub zip: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub country: Option<String>,
+    pub country: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<crate::types::Metadata>,
 }
@@ -818,22 +831,12 @@ pub struct UpdateCustomerParams {
 impl UpdateCustomerParams {
     /// Starts with every field unset.
     pub fn new() -> Self {
-        Self {
-            name: None,
-            email: None,
-            phone: None,
-            address: None,
-            city: None,
-            state: None,
-            zip: None,
-            country: None,
-            metadata: None,
-        }
+        Self { name: None, email: None, phone: None, country: None, metadata: None }
     }
 
     /// Sets `name`.
-    pub fn name(mut self, value: impl Into<String>) -> Self {
-        self.name = Some(value.into());
+    pub fn name(mut self, value: Option<String>) -> Self {
+        self.name = Some(value);
         self
     }
 
@@ -844,38 +847,14 @@ impl UpdateCustomerParams {
     }
 
     /// Sets `phone`.
-    pub fn phone(mut self, value: impl Into<String>) -> Self {
-        self.phone = Some(value.into());
-        self
-    }
-
-    /// Sets `address`.
-    pub fn address(mut self, value: impl Into<String>) -> Self {
-        self.address = Some(value.into());
-        self
-    }
-
-    /// Sets `city`.
-    pub fn city(mut self, value: impl Into<String>) -> Self {
-        self.city = Some(value.into());
-        self
-    }
-
-    /// Sets `state`.
-    pub fn state(mut self, value: impl Into<String>) -> Self {
-        self.state = Some(value.into());
-        self
-    }
-
-    /// Sets `zip`.
-    pub fn zip(mut self, value: impl Into<String>) -> Self {
-        self.zip = Some(value.into());
+    pub fn phone(mut self, value: Option<String>) -> Self {
+        self.phone = Some(value);
         self
     }
 
     /// Sets `country`.
-    pub fn country(mut self, value: impl Into<String>) -> Self {
-        self.country = Some(value.into());
+    pub fn country(mut self, value: Option<String>) -> Self {
+        self.country = Some(value);
         self
     }
 
@@ -883,6 +862,19 @@ impl UpdateCustomerParams {
     pub fn metadata(mut self, value: impl Into<crate::types::Metadata>) -> Self {
         self.metadata = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.email {
+            check_pattern!(
+                issues,
+                format!("{path}email"),
+                value,
+                "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+\\-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+                "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            );
+        }
     }
 }
 
@@ -1119,8 +1111,10 @@ pub struct AddPendingInvoiceItemParams {
     pub key: String,
     pub group_key: String,
     pub description: String,
-    pub amount: serde_json::Value,
+    /// Minor units.
+    pub amount: i64,
     pub currency: crate::types::Currency,
+    /// ISO-8601 instant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1137,7 +1131,7 @@ impl AddPendingInvoiceItemParams {
         key: impl Into<String>,
         group_key: impl Into<String>,
         description: impl Into<String>,
-        amount: impl Into<serde_json::Value>,
+        amount: impl Into<i64>,
         currency: impl Into<crate::types::Currency>,
     ) -> Self {
         Self {
@@ -1160,7 +1154,7 @@ impl AddPendingInvoiceItemParams {
         self
     }
 
-    /// Sets `occurred_at`.
+    /// ISO-8601 instant.
     pub fn occurred_at(mut self, value: impl Into<String>) -> Self {
         self.occurred_at = Some(value.into());
         self
