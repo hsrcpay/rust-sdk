@@ -16,7 +16,7 @@ use hsrcpay::payments::{
     PreparePaymentParamsPaymentMethod, RefundPaymentParams, RefundPaymentParamsDestination, RefundPaymentParamsReason,
     RetrievePaymentParams, TimelinePaymentParams,
 };
-use hsrcpay::{Currency, Metadata};
+use hsrcpay::{Currency, ErrorKind, Metadata};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
