@@ -79,6 +79,7 @@ impl<'a> Subscriptions<'a> {
     /// `POST /v1/subscriptions/{id}/extend-trial`
     pub fn extend_trial(&self, subscription_id: &str, params: ExtendTrialSubscriptionParams) -> Call<Subscription> {
         let request = Request::post(&["v1", "subscriptions", subscription_id, "extend-trial"])
+            .check(|issues| params.check_patterns("", issues))
             .query_field("account_id", params.account_id.as_ref())
             .json(&params)
             .idempotent();
@@ -515,8 +516,9 @@ pub struct CreateSubscriptionParams {
     pub metadata: Option<crate::types::Metadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trial_period_days: Option<Option<i64>>,
+    /// ISO-8601 instant renewals are aligned to: in the future, at most one billing interval from now, not with a trial. The first, shorter period is billed pro rata.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub billing_cycle_anchor: Option<Option<serde_json::Value>>,
+    pub billing_cycle_anchor: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection_behavior:
         Option<Option<crate::resources::customers::PendingInvoiceItemInvoiceResultCollectionBehavior>>,
@@ -576,8 +578,8 @@ impl CreateSubscriptionParams {
         self
     }
 
-    /// Sets `billing_cycle_anchor`.
-    pub fn billing_cycle_anchor(mut self, value: Option<serde_json::Value>) -> Self {
+    /// ISO-8601 instant renewals are aligned to: in the future, at most one billing interval from now, not with a trial. The first, shorter period is billed pro rata.
+    pub fn billing_cycle_anchor(mut self, value: Option<String>) -> Self {
         self.billing_cycle_anchor = Some(value);
         self
     }
@@ -746,6 +748,20 @@ impl ExtendTrialSubscriptionParams {
     pub fn account_id(mut self, value: impl Into<String>) -> Self {
         self.account_id = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.trial_end_at;
+            check_pattern!(
+                issues,
+                format!("{path}trial_end_at"),
+                value,
+                "^(?:(?:[0-9][0-9][2468][048]|[0-9][0-9][13579][26]|[0-9][0-9]0[48]|[02468][048]00|[13579][26]00)-02-29|[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|(?:02)-(?:0[1-9]|1[0-9]|2[0-8])))T(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?(?:Z|([+\\-](?:[01][0-9]|2[0-3]):[0-5][0-9])))$",
+                "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            );
+        }
     }
 }
 

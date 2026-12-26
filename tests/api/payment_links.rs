@@ -152,12 +152,18 @@ async fn update_sends_a_patch_with_values_and_nulls() {
     let params = UpdatePaymentLinkParams::new()
         .status(UpdatePaymentLinkParamsStatus::Inactive)
         .fixed_amount("2500")
+        .customer_input_min(None)
         .after_completion_url(None);
     client(&server).payment_links().update("plink_test_1", params).await.unwrap();
 
     let request = only_request(&server).await;
     assert_eq!(idempotency_key(&request), None);
-    assert_eq!(body(&request), json!({ "status": "INACTIVE", "fixed_amount": "2500", "after_completion_url": null }));
+    assert_eq!(
+        body(&request),
+        json!({
+            "status": "INACTIVE", "fixed_amount": "2500", "customer_input_min": null, "after_completion_url": null,
+        })
+    );
 }
 
 #[tokio::test]

@@ -94,6 +94,7 @@ async fn list_sends_the_filters() {
     let request = only_request(&server).await;
     let expected = pairs(&[
         ("currency", "TRY"),
+        ("include_payment", "false"),
         ("order_by", "amount"),
         ("order_direction", "asc"),
         ("payment_id", "pmt_test_1"),

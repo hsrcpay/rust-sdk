@@ -56,14 +56,22 @@ impl<'a> Payments<'a> {
     ///
     /// `POST /v1/payments/{id}/confirm`
     pub fn confirm(&self, payment_id: &str, params: ConfirmPaymentParams) -> Call<PaymentConfirmResult> {
-        Call::data(self.http, Request::post(&["v1", "payments", payment_id, "confirm"]).json(&params).idempotent())
+        let request = Request::post(&["v1", "payments", payment_id, "confirm"])
+            .check(|issues| params.check_patterns("", issues))
+            .json(&params)
+            .idempotent();
+        Call::data(self.http, request)
     }
 
     /// Caches the card in the vault for this payment and answers its card facts, risk facts, installment counts and a dry run of the route. The payment does not change. Confirm with `preparation_id`; the preparation lives as long as the card cache (`expires_at`). Errors: `403 server_card_data_not_enabled`, `403 card_entry_origin_refused`.
     ///
     /// `POST /v1/payments/{id}/prepare`
     pub fn prepare(&self, payment_id: &str, params: PreparePaymentParams) -> Call<PaymentPreparation> {
-        Call::data(self.http, Request::post(&["v1", "payments", payment_id, "prepare"]).json(&params).idempotent())
+        let request = Request::post(&["v1", "payments", payment_id, "prepare"])
+            .check(|issues| params.check_patterns("", issues))
+            .json(&params)
+            .idempotent();
+        Call::data(self.http, request)
     }
 
     /// Asks the provider how the browser step of a `client_confirm` next action ended. A success settles the payment; a decline or an untried step moves on to the next route step; an error cancels the provider payment first. Repeating it on a settled step returns the current state. Same response as confirm. Errors: `400 charge_not_client_confirm`, `400 charge_payment_mismatch`, `404` for an unknown charge, `409` while another request runs on the payment.
@@ -128,6 +136,18 @@ impl<'a> Payments<'a> {
     pub fn timeline(&self, payment_id: &str, params: TimelinePaymentParams) -> Call<PaymentTimeline> {
         Call::data(self.http, Request::get(&["v1", "payments", payment_id, "timeline"]).query(&params))
     }
+
+    /// Card facts of a BIN (brand, network, funding, issuer, domestic or international) and the installment counts a route can pay with it for an amount, before the card is entered in full. Nothing is stored and no card data is sent. A hint only: prepare and confirm decide again on the full card, so an installment count missing there is refused.
+    ///
+    /// `POST /v1/payments/card_lookup`
+    pub fn lookup_card(&self, params: CardLookupParams) -> Call<CardLookup> {
+        let request = Request::post(&["v1", "payments", "card_lookup"])
+            .check(|issues| params.check_patterns("", issues))
+            .query_field("account_id", params.account_id.as_ref())
+            .json(&params)
+            .idempotent();
+        Call::data(self.http, request)
+    }
 }
 
 /// The `payments.preparations` API.
@@ -170,14 +190,22 @@ impl<'a> PublicPayments<'a> {
     ///
     /// `POST /v1/payments/{id}/prepare`
     pub fn prepare(&self, payment_id: &str, params: PreparePaymentParams) -> Call<PaymentPreparation> {
-        Call::data(self.http, Request::post(&["v1", "payments", payment_id, "prepare"]).json(&params).idempotent())
+        let request = Request::post(&["v1", "payments", payment_id, "prepare"])
+            .check(|issues| params.check_patterns("", issues))
+            .json(&params)
+            .idempotent();
+        Call::data(self.http, request)
     }
 
     /// Confirms the payment with the given method or preparation and optional routing hints. Returns `data.payment` (updated DTO) and `data.confirmResult` (orchestrator summary). A `client_confirm` next action is run in the browser, then `POST /v1/payments/:id/continue`. Errors: `403 server_card_data_not_enabled` (raw card from a server credential without the capability), `403 card_entry_origin_refused` (raw card from a browser credential outside our card entry origins), `404 payment_preparation_not_found`, `409 payment_preparation_expired` (used or past `expires_at`), `409 payment_preparation_payment_mismatch`.
     ///
     /// `POST /v1/payments/{id}/confirm`
     pub fn confirm(&self, payment_id: &str, params: ConfirmPaymentParams) -> Call<PaymentConfirmResult> {
-        Call::data(self.http, Request::post(&["v1", "payments", payment_id, "confirm"]).json(&params).idempotent())
+        let request = Request::post(&["v1", "payments", payment_id, "confirm"])
+            .check(|issues| params.check_patterns("", issues))
+            .json(&params)
+            .idempotent();
+        Call::data(self.http, request)
     }
 
     /// Asks the provider how the browser step of a `client_confirm` next action ended. A success settles the payment; a decline or an untried step moves on to the next route step; an error cancels the provider payment first. Repeating it on a settled step returns the current state. Same response as confirm. Errors: `400 charge_not_client_confirm`, `400 charge_payment_mismatch`, `404` for an unknown charge, `409` while another request runs on the payment.
@@ -582,7 +610,7 @@ pub struct RetrievePaymentParams {
     /// When true, embed `charges` on each payment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_charges: Option<bool>,
-    /// When true, embed `routing_plans` (core shape) on each payment.
+    /// When true, embed `routing_plans` on each payment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_routing_plans: Option<bool>,
     /// When true, embed timeline `events` for each payment.
@@ -625,7 +653,7 @@ impl RetrievePaymentParams {
         self
     }
 
-    /// When true, embed `routing_plans` (core shape) on each payment.
+    /// When true, embed `routing_plans` on each payment.
     pub fn include_routing_plans(mut self, value: impl Into<bool>) -> Self {
         self.include_routing_plans = Some(value.into());
         self
@@ -1064,7 +1092,7 @@ pub struct ListPaymentsParams {
     /// When true, embed `charges` on each payment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_charges: Option<bool>,
-    /// When true, embed `routing_plans` (core shape) on each payment.
+    /// When true, embed `routing_plans` on each payment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_routing_plans: Option<bool>,
     /// When true, embed timeline `events` for each payment.
@@ -1261,7 +1289,7 @@ impl ListPaymentsParams {
         self
     }
 
-    /// When true, embed `routing_plans` (core shape) on each payment.
+    /// When true, embed `routing_plans` on each payment.
     pub fn include_routing_plans(mut self, value: impl Into<bool>) -> Self {
         self.include_routing_plans = Some(value.into());
         self
@@ -1514,6 +1542,14 @@ impl ConfirmPaymentParamsPaymentMethod1 {
         self.save = Some(value.into());
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.data;
+            value.check_patterns(&format!("{path}data."), issues);
+        }
+    }
 }
 
 /// Card schema
@@ -1555,6 +1591,21 @@ impl ConfirmPaymentParamsPaymentMethod1Data1 {
     pub fn cvv(mut self, value: impl Into<String>) -> Self {
         self.cvv = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.month;
+            check_pattern!(issues, format!("{path}month"), value, "^(0?[1-9]|1[0-2])$", "^(0?[1-9]|1[0-2])$");
+        }
+        {
+            let value = &self.year;
+            check_pattern!(issues, format!("{path}year"), value, "^([0-9]{2}|[0-9]{4})$", "^(\\d{2}|\\d{4})$");
+        }
+        if let Some(value) = &self.cvv {
+            check_pattern!(issues, format!("{path}cvv"), value, "^([0-9]{3,4})?$", "^(\\d{3,4})?$");
+        }
     }
 }
 
@@ -1662,7 +1713,7 @@ pub struct ConfirmPaymentParamsPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capture: Option<CreatePaymentParamsPreferencesCapture>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub card: Option<CreatePaymentParamsPreferencesCard>,
+    pub card: Option<ConfirmPaymentParamsPreferencesCard>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reuse: Option<CreatePaymentParamsPreferencesReuse>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1690,7 +1741,7 @@ impl ConfirmPaymentParamsPreferences {
     }
 
     /// Sets `card`.
-    pub fn card(mut self, value: impl Into<CreatePaymentParamsPreferencesCard>) -> Self {
+    pub fn card(mut self, value: impl Into<ConfirmPaymentParamsPreferencesCard>) -> Self {
         self.card = Some(value.into());
         self
     }
@@ -1711,6 +1762,20 @@ impl ConfirmPaymentParamsPreferences {
     pub fn config_ids(mut self, value: impl Into<Vec<String>>) -> Self {
         self.config_ids = Some(value.into());
         self
+    }
+}
+
+/// `ConfirmPaymentParamsPreferencesCard`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct ConfirmPaymentParamsPreferencesCard {
+    pub authentication: CreatePaymentParamsPreferencesCardAuthentication,
+}
+
+impl ConfirmPaymentParamsPreferencesCard {
+    /// Starts from the required fields, with every optional field unset.
+    pub fn new(authentication: impl Into<CreatePaymentParamsPreferencesCardAuthentication>) -> Self {
+        Self { authentication: authentication.into() }
     }
 }
 
@@ -1833,6 +1898,13 @@ impl ConfirmPaymentParams {
         self.payer_identity = Some(value.into());
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.payment_method {
+            value.check_patterns(&format!("{path}payment_method."), issues);
+        }
+    }
 }
 
 /// `PaymentConfirmResult`.
@@ -1886,6 +1958,14 @@ impl PreparePaymentParamsPaymentMethod {
         self.save = Some(value.into());
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.data;
+            value.check_patterns(&format!("{path}data."), issues);
+        }
+    }
 }
 
 /// `PreparePaymentParams`.
@@ -1909,6 +1989,14 @@ impl PreparePaymentParams {
     pub fn drivers(mut self, value: impl Into<Vec<BrowserDriver>>) -> Self {
         self.drivers = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.payment_method;
+            value.check_patterns(&format!("{path}payment_method."), issues);
+        }
     }
 }
 
@@ -2301,6 +2389,114 @@ pub struct PaymentTimelineEntryDefaultText {
     pub description: String,
 }
 
+/// `CardLookupParams`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct CardLookupParams {
+    /// Account of a dashboard user; API keys carry their own.
+    #[serde(skip)]
+    pub account_id: Option<String>,
+    /// The first 6 to 8 digits of the card number. Never send more: the full number goes to prepare or confirm.
+    pub bin: String,
+    /// The payment the card is for: its amount, currency, preferences and metadata are used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment_id: Option<String>,
+    /// Without `payment_id`: the amount in minor units the options are for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<i64>,
+    /// Without `payment_id`: ISO 4217 currency of `amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// Drivers the browser can run (`stripe`, `razorpay`, `felix`). Absent on confirm: the ones listed at prepare. Absent on continue: the plan as built; `[]` (a reload left the card fields empty) skips the remaining browser steps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drivers: Option<Vec<BrowserDriver>>,
+}
+
+impl CardLookupParams {
+    /// Starts from the required fields, with every optional field unset.
+    pub fn new(bin: impl Into<String>) -> Self {
+        Self { account_id: None, bin: bin.into(), payment_id: None, amount: None, currency: None, drivers: None }
+    }
+
+    /// Account of a dashboard user; API keys carry their own.
+    pub fn account_id(mut self, value: impl Into<String>) -> Self {
+        self.account_id = Some(value.into());
+        self
+    }
+
+    /// The payment the card is for: its amount, currency, preferences and metadata are used.
+    pub fn payment_id(mut self, value: impl Into<String>) -> Self {
+        self.payment_id = Some(value.into());
+        self
+    }
+
+    /// Without `payment_id`: the amount in minor units the options are for.
+    pub fn amount(mut self, value: impl Into<i64>) -> Self {
+        self.amount = Some(value.into());
+        self
+    }
+
+    /// Without `payment_id`: ISO 4217 currency of `amount`.
+    pub fn currency(mut self, value: impl Into<String>) -> Self {
+        self.currency = Some(value.into());
+        self
+    }
+
+    /// Drivers the browser can run (`stripe`, `razorpay`, `felix`). Absent on confirm: the ones listed at prepare. Absent on continue: the plan as built; `[]` (a reload left the card fields empty) skips the remaining browser steps.
+    pub fn drivers(mut self, value: impl Into<Vec<BrowserDriver>>) -> Self {
+        self.drivers = Some(value.into());
+        self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.bin;
+            check_pattern!(issues, format!("{path}bin"), value, "^[0-9]{6,8}$", "^\\d{6,8}$");
+        }
+    }
+}
+
+/// `CardLookup`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CardLookup {
+    pub object: String,
+    /// The first 6 digits of the BIN looked up.
+    pub bin: String,
+    /// What the BIN data knows about the card.
+    pub card: CardLookupCard,
+    pub options: PaymentPreparationOptions,
+    /// Whether any route can pay this card for the amount.
+    pub payable: bool,
+    /// Amount (minor units) the options were computed for.
+    pub amount: f64,
+    pub currency: String,
+    /// The payment the lookup was made for, when one was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_id: Option<String>,
+}
+
+/// What the BIN data knows about the card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CardLookupCard {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+    /// Card network the route would process the card on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    /// `credit`, `debit` or `prepaid` (`credit` when the BIN data does not say).
+    pub funding: String,
+    /// Issuer country against the account country; null when the issuer country is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PaymentProviderConfigFeeRuleCardOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_country: Option<String>,
+}
+
 /// One of several shapes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -2350,6 +2546,15 @@ pub enum ConfirmPaymentParamsPaymentMethod1Data {
     ConfirmPaymentParamsPaymentMethod1Data3(ConfirmPaymentParamsPaymentMethod1Data3),
 }
 
+impl ConfirmPaymentParamsPaymentMethod1Data {
+    /// Adds an issue for every pattern a field breaks.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Self::ConfirmPaymentParamsPaymentMethod1Data1(value) = self {
+            value.check_patterns(path, issues);
+        }
+    }
+}
+
 /// One of several shapes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -2361,4 +2566,13 @@ pub enum ConfirmPaymentParamsPaymentMethod {
     ConfirmPaymentParamsPaymentMethod2(ConfirmPaymentParamsPaymentMethod2),
     /// A `ConfirmPaymentParamsPaymentMethod3` value.
     ConfirmPaymentParamsPaymentMethod3(ConfirmPaymentParamsPaymentMethod3),
+}
+
+impl ConfirmPaymentParamsPaymentMethod {
+    /// Adds an issue for every pattern a field breaks.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Self::ConfirmPaymentParamsPaymentMethod1(value) = self {
+            value.check_patterns(path, issues);
+        }
+    }
 }

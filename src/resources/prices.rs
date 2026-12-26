@@ -70,7 +70,7 @@ impl<'a> ProductPrices<'a> {
         Call::data(self.http, request)
     }
 
-    /// System actor only. Only unreferenced, non-default prices can be deleted; archive the rest.
+    /// Only unreferenced, non-default prices can be deleted; archive the rest.
     ///
     /// `DELETE /v1/products/{id}/prices/{price_id}`
     pub fn delete(&self, product_id: &str, price_id: &str) -> Call<crate::resources::products::ProductDeleteResult> {

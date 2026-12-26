@@ -39,7 +39,7 @@ impl<'a> PaymentProviders<'a> {
 
 string_enum! {
     /// Same as `account_id`: `true` sandbox providers only, `false` production only. Not with `account_id`.
-    pub enum RetrievePaymentProviderParamsSandboxMode {
+    pub enum BooleanText {
         /// `true`.
         True = "true",
         /// `false`.
@@ -66,7 +66,7 @@ pub struct RetrievePaymentProviderParams {
     pub account_id: Option<String>,
     /// Same as `account_id`: `true` sandbox providers only, `false` production only. Not with `account_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sandbox_mode: Option<RetrievePaymentProviderParamsSandboxMode>,
+    pub sandbox_mode: Option<BooleanText>,
 }
 
 impl RetrievePaymentProviderParams {
@@ -82,7 +82,7 @@ impl RetrievePaymentProviderParams {
     }
 
     /// Same as `account_id`: `true` sandbox providers only, `false` production only. Not with `account_id`.
-    pub fn sandbox_mode(mut self, value: impl Into<RetrievePaymentProviderParamsSandboxMode>) -> Self {
+    pub fn sandbox_mode(mut self, value: impl Into<BooleanText>) -> Self {
         self.sandbox_mode = Some(value.into());
         self
     }
@@ -162,7 +162,7 @@ pub struct ListPaymentProvidersParams {
     pub account_id: Option<String>,
     /// Same as `account_id`: `true` sandbox providers only, `false` production only. Not with `account_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sandbox_mode: Option<RetrievePaymentProviderParamsSandboxMode>,
+    pub sandbox_mode: Option<BooleanText>,
     /// Matches identifier, name, family and method keys.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
@@ -202,7 +202,7 @@ impl ListPaymentProvidersParams {
     }
 
     /// Same as `account_id`: `true` sandbox providers only, `false` production only. Not with `account_id`.
-    pub fn sandbox_mode(mut self, value: impl Into<RetrievePaymentProviderParamsSandboxMode>) -> Self {
+    pub fn sandbox_mode(mut self, value: impl Into<BooleanText>) -> Self {
         self.sandbox_mode = Some(value.into());
         self
     }

@@ -27,6 +27,7 @@ impl<'a> PaymentLinks<'a> {
     /// `POST /v1/payment-links`
     pub fn create(&self, params: CreatePaymentLinkParams) -> Call<PaymentLink> {
         let request = Request::post(&["v1", "payment-links"])
+            .check(|issues| params.check_patterns("", issues))
             .query_field("account_id", params.account_id.as_ref())
             .json(&params)
             .idempotent();
@@ -47,11 +48,15 @@ impl<'a> PaymentLinks<'a> {
         Call::page(self.http, Request::get(&["v1", "payment-links"]).query(&params))
     }
 
-    /// Patch payment link fields. All fields are optional.
+    /// Patch payment link fields. A field left out keeps its value. `null` in `customer_input_min` or `customer_input_max` removes that limit; a `CUSTOMER_INPUT` link keeps at least one of them.
     ///
     /// `PATCH /v1/payment-links/{id}`
     pub fn update(&self, payment_link_id: &str, params: UpdatePaymentLinkParams) -> Call<PaymentLink> {
-        Call::data(self.http, Request::patch(&["v1", "payment-links", payment_link_id]).json(&params).no_retry())
+        let request = Request::patch(&["v1", "payment-links", payment_link_id])
+            .check(|issues| params.check_patterns("", issues))
+            .json(&params)
+            .no_retry();
+        Call::data(self.http, request)
     }
 
     /// Archives a payment link, preventing new checkouts.
@@ -227,14 +232,18 @@ pub struct CreatePaymentLinkParams {
     pub name: String,
     pub currency: crate::types::Currency,
     pub amount_mode: crate::resources::checkout_sessions::CheckoutSessionAmountMode,
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fixed_amount: Option<serde_json::Value>,
+    pub fixed_amount: Option<String>,
+    /// Minor units as a string of digits, e.g. "1000".
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub customer_input_min: Option<serde_json::Value>,
+    pub customer_input_min: Option<String>,
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub customer_input_max: Option<serde_json::Value>,
+    pub customer_input_max: Option<String>,
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub customer_input_preset: Option<serde_json::Value>,
+    pub customer_input_preset: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collect_address: Option<crate::resources::checkout_sessions::CheckoutSessionCollectAddress>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -245,6 +254,7 @@ pub struct CreatePaymentLinkParams {
     pub after_completion_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after_completion_message: Option<String>,
+    /// ISO-8601 instant in UTC (`Z`), in the future.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -283,26 +293,26 @@ impl CreatePaymentLinkParams {
         self
     }
 
-    /// Sets `fixed_amount`.
-    pub fn fixed_amount(mut self, value: impl Into<serde_json::Value>) -> Self {
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
+    pub fn fixed_amount(mut self, value: impl Into<String>) -> Self {
         self.fixed_amount = Some(value.into());
         self
     }
 
-    /// Sets `customer_input_min`.
-    pub fn customer_input_min(mut self, value: impl Into<serde_json::Value>) -> Self {
+    /// Minor units as a string of digits, e.g. "1000".
+    pub fn customer_input_min(mut self, value: impl Into<String>) -> Self {
         self.customer_input_min = Some(value.into());
         self
     }
 
-    /// Sets `customer_input_max`.
-    pub fn customer_input_max(mut self, value: impl Into<serde_json::Value>) -> Self {
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
+    pub fn customer_input_max(mut self, value: impl Into<String>) -> Self {
         self.customer_input_max = Some(value.into());
         self
     }
 
-    /// Sets `customer_input_preset`.
-    pub fn customer_input_preset(mut self, value: impl Into<serde_json::Value>) -> Self {
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
+    pub fn customer_input_preset(mut self, value: impl Into<String>) -> Self {
         self.customer_input_preset = Some(value.into());
         self
     }
@@ -343,7 +353,7 @@ impl CreatePaymentLinkParams {
         self
     }
 
-    /// Sets `expires_at`.
+    /// ISO-8601 instant in UTC (`Z`), in the future.
     pub fn expires_at(mut self, value: Option<String>) -> Self {
         self.expires_at = Some(value);
         self
@@ -353,6 +363,22 @@ impl CreatePaymentLinkParams {
     pub fn metadata(mut self, value: impl Into<crate::types::Metadata>) -> Self {
         self.metadata = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.fixed_amount {
+            check_pattern!(issues, format!("{path}fixed_amount"), value, "^[0-9]+$", "^\\d+$");
+        }
+        if let Some(value) = &self.customer_input_min {
+            check_pattern!(issues, format!("{path}customer_input_min"), value, "^[0-9]+$", "^\\d+$");
+        }
+        if let Some(value) = &self.customer_input_max {
+            check_pattern!(issues, format!("{path}customer_input_max"), value, "^[0-9]+$", "^\\d+$");
+        }
+        if let Some(value) = &self.customer_input_preset {
+            check_pattern!(issues, format!("{path}customer_input_preset"), value, "^[0-9]+$", "^\\d+$");
+        }
     }
 }
 
@@ -368,14 +394,18 @@ pub struct UpdatePaymentLinkParams {
     pub currency: Option<crate::types::Currency>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amount_mode: Option<crate::resources::checkout_sessions::CheckoutSessionAmountMode>,
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fixed_amount: Option<serde_json::Value>,
+    pub fixed_amount: Option<String>,
+    /// Minor units as a string of digits, e.g. "1000".
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub customer_input_min: Option<serde_json::Value>,
+    pub customer_input_min: Option<Option<String>>,
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub customer_input_max: Option<serde_json::Value>,
+    pub customer_input_max: Option<Option<String>>,
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub customer_input_preset: Option<serde_json::Value>,
+    pub customer_input_preset: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collect_address: Option<crate::resources::checkout_sessions::CheckoutSessionCollectAddress>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -384,6 +414,7 @@ pub struct UpdatePaymentLinkParams {
     pub after_completion_url: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after_completion_message: Option<Option<String>>,
+    /// ISO-8601 instant in UTC (`Z`), in the future.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -441,26 +472,26 @@ impl UpdatePaymentLinkParams {
         self
     }
 
-    /// Sets `fixed_amount`.
-    pub fn fixed_amount(mut self, value: impl Into<serde_json::Value>) -> Self {
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
+    pub fn fixed_amount(mut self, value: impl Into<String>) -> Self {
         self.fixed_amount = Some(value.into());
         self
     }
 
-    /// Sets `customer_input_min`.
-    pub fn customer_input_min(mut self, value: impl Into<serde_json::Value>) -> Self {
-        self.customer_input_min = Some(value.into());
+    /// Minor units as a string of digits, e.g. "1000".
+    pub fn customer_input_min(mut self, value: Option<String>) -> Self {
+        self.customer_input_min = Some(value);
         self
     }
 
-    /// Sets `customer_input_max`.
-    pub fn customer_input_max(mut self, value: impl Into<serde_json::Value>) -> Self {
-        self.customer_input_max = Some(value.into());
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
+    pub fn customer_input_max(mut self, value: Option<String>) -> Self {
+        self.customer_input_max = Some(value);
         self
     }
 
-    /// Sets `customer_input_preset`.
-    pub fn customer_input_preset(mut self, value: impl Into<serde_json::Value>) -> Self {
+    /// Minor units as a string of digits, greater than 0, e.g. "1000".
+    pub fn customer_input_preset(mut self, value: impl Into<String>) -> Self {
         self.customer_input_preset = Some(value.into());
         self
     }
@@ -495,7 +526,7 @@ impl UpdatePaymentLinkParams {
         self
     }
 
-    /// Sets `expires_at`.
+    /// ISO-8601 instant in UTC (`Z`), in the future.
     pub fn expires_at(mut self, value: Option<String>) -> Self {
         self.expires_at = Some(value);
         self
@@ -512,13 +543,29 @@ impl UpdatePaymentLinkParams {
         self.collect_phone = Some(value.into());
         self
     }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        if let Some(value) = &self.fixed_amount {
+            check_pattern!(issues, format!("{path}fixed_amount"), value, "^[0-9]+$", "^\\d+$");
+        }
+        if let Some(Some(value)) = &self.customer_input_min {
+            check_pattern!(issues, format!("{path}customer_input_min"), value, "^[0-9]+$", "^\\d+$");
+        }
+        if let Some(Some(value)) = &self.customer_input_max {
+            check_pattern!(issues, format!("{path}customer_input_max"), value, "^[0-9]+$", "^\\d+$");
+        }
+        if let Some(value) = &self.customer_input_preset {
+            check_pattern!(issues, format!("{path}customer_input_preset"), value, "^[0-9]+$", "^\\d+$");
+        }
+    }
 }
 
 /// `OpenPaymentLinkParams`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct OpenPaymentLinkParams {
-    /// Hosted checkout app origin (e.g. http://localhost:3065). Optional when backend CHECKOUT_SESSION_URL is set.
+    /// Origin of the hosted checkout app to build the checkout link with. Leave out to use the default checkout.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkout_base_url: Option<String>,
 }
@@ -529,7 +576,7 @@ impl OpenPaymentLinkParams {
         Self { checkout_base_url: None }
     }
 
-    /// Hosted checkout app origin (e.g. http://localhost:3065). Optional when backend CHECKOUT_SESSION_URL is set.
+    /// Origin of the hosted checkout app to build the checkout link with. Leave out to use the default checkout.
     pub fn checkout_base_url(mut self, value: impl Into<String>) -> Self {
         self.checkout_base_url = Some(value.into());
         self

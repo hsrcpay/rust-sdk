@@ -39,13 +39,13 @@ transform:
     - cancelPlatformPlanChange
     - listOpenPlatformBillingCurrencies
     - listAccountInvitations
-    - listAccountInstallations
-    - updateAccountInstallation
-    - revokeAccountInstallation
     - verifyStepUp
     # Server-sent event streams: a browser subscribes with EventSource; not generated.
     - streamPaymentEvents
     - streamCheckoutSessionEventsByToken
+    - streamWebhookEvents
+    # Multipart upload: not generated yet.
+    - uploadAccountRequirementDocument
     # Dispute evidence files are multipart uploads and binary downloads: not generated yet.
     - listDisputeEvidenceFiles
     - uploadDisputeEvidenceFile
@@ -119,6 +119,8 @@ models:
     # Payment preparations share the fee rules' card origin enum; keep its released name.
     "enum:domestic|international": PaymentProviderConfigFeeRuleCardOrigin
     IngestMeterEventsParams1: MeterEventBatch
+    # Query filters where `false` filters too, so they are texts and not flags.
+    "enum:true|false": BooleanText
 
 resources:
   payments:
@@ -137,6 +139,7 @@ resources:
       remove_wallet: removePaymentWallet
       methods: { operation: listPaymentAvailableMethods, returns: AvailablePaymentMethods }
       timeline: { operation: getPaymentTimeline, returns: PaymentTimeline }
+      lookup_card: { operation: lookupCard, returns: CardLookup, params: CardLookupParams }
     resources:
       preparations:
         class_name: PaymentPreparations
@@ -486,6 +489,13 @@ resources:
           retrieve: getCheckoutConfiguration
           update: { operation: updateCheckoutConfiguration, params: CheckoutConfigurationPatchParams }
           reset: resetCheckoutConfiguration
+      requirements:
+        class_name: AccountRequirements
+        singular: AccountRequirement
+        methods:
+          list: listAccountRequirements
+          retrieve: getAccountRequirement
+          submit: submitAccountRequirement
   webhooks:
     singular: Webhook
     methods:

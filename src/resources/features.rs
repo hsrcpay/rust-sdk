@@ -30,6 +30,7 @@ impl<'a> Features<'a> {
         params: CreateFeatureParams,
     ) -> Call<crate::resources::entitlements::ResolvedEntitlementFeature> {
         let request = Request::post(&["v1", "features"])
+            .check(|issues| params.check_patterns("", issues))
             .query_field("account_id", params.account_id.as_ref())
             .json(&params)
             .idempotent();
@@ -265,6 +266,20 @@ impl CreateFeatureParams {
     pub fn metadata(mut self, value: impl Into<crate::types::Metadata>) -> Self {
         self.metadata = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.lookup_key;
+            check_pattern!(
+                issues,
+                format!("{path}lookup_key"),
+                value,
+                "^[a-z0-9][a-z0-9_.\\-]*$",
+                "^[a-z0-9][a-z0-9_.-]*$"
+            );
+        }
     }
 }
 

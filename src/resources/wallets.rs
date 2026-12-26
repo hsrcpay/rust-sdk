@@ -379,7 +379,7 @@ pub struct ListWalletsParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<WalletStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_archived: Option<String>,
+    pub include_archived: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -425,7 +425,7 @@ impl ListWalletsParams {
     }
 
     /// Sets `include_archived`.
-    pub fn include_archived(mut self, value: impl Into<String>) -> Self {
+    pub fn include_archived(mut self, value: impl Into<bool>) -> Self {
         self.include_archived = Some(value.into());
         self
     }
@@ -531,6 +531,7 @@ impl UpdateWalletParams {
 #[non_exhaustive]
 pub struct CreditWalletParamsGrant {
     pub kind: CreditWalletParamsGrantKind,
+    /// ISO-8601 instant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
 }
@@ -541,7 +542,7 @@ impl CreditWalletParamsGrant {
         Self { kind: kind.into(), expires_at: None }
     }
 
-    /// Sets `expires_at`.
+    /// ISO-8601 instant.
     pub fn expires_at(mut self, value: impl Into<String>) -> Self {
         self.expires_at = Some(value.into());
         self
@@ -751,8 +752,10 @@ impl TransferCreditsToWalletParams {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct WalletStatementParams {
+    /// ISO-8601 instant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// ISO-8601 instant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
 }
@@ -763,13 +766,13 @@ impl WalletStatementParams {
         Self { from: None, to: None }
     }
 
-    /// Sets `from`.
+    /// ISO-8601 instant.
     pub fn from(mut self, value: impl Into<String>) -> Self {
         self.from = Some(value.into());
         self
     }
 
-    /// Sets `to`.
+    /// ISO-8601 instant.
     pub fn to(mut self, value: impl Into<String>) -> Self {
         self.to = Some(value.into());
         self
@@ -808,8 +811,10 @@ pub struct WalletStatement {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct ListWalletTransactionsParams {
+    /// ISO-8601 instant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// ISO-8601 instant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -824,13 +829,13 @@ impl ListWalletTransactionsParams {
         Self { from: None, to: None, page: None, limit: None }
     }
 
-    /// Sets `from`.
+    /// ISO-8601 instant.
     pub fn from(mut self, value: impl Into<String>) -> Self {
         self.from = Some(value.into());
         self
     }
 
-    /// Sets `to`.
+    /// ISO-8601 instant.
     pub fn to(mut self, value: impl Into<String>) -> Self {
         self.to = Some(value.into());
         self

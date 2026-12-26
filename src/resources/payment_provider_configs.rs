@@ -268,7 +268,7 @@ pub struct ListPaymentProviderConfigsParams {
     pub limit: Option<f64>,
     /// `true` adds `stats` from the account's charges: `success_rate` and `p50_latency_ms` (last 24 hours, latency only for charges without a customer step) and `timeouts_1h` (failed charges the provider never answered, last hour).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_stats: Option<String>,
+    pub include_stats: Option<bool>,
 }
 
 impl ListPaymentProviderConfigsParams {
@@ -296,7 +296,7 @@ impl ListPaymentProviderConfigsParams {
     }
 
     /// `true` adds `stats` from the account's charges: `success_rate` and `p50_latency_ms` (last 24 hours, latency only for charges without a customer step) and `timeouts_1h` (failed charges the provider never answered, last hour).
-    pub fn include_stats(mut self, value: impl Into<String>) -> Self {
+    pub fn include_stats(mut self, value: impl Into<bool>) -> Self {
         self.include_stats = Some(value.into());
         self
     }

@@ -27,6 +27,7 @@ impl<'a> Meters<'a> {
     /// `POST /v1/billing/meters`
     pub fn create(&self, params: CreateMeterParams) -> Call<Meter> {
         let request = Request::post(&["v1", "billing", "meters"])
+            .check(|issues| params.check_patterns("", issues))
             .query_field("account_id", params.account_id.as_ref())
             .json(&params)
             .idempotent();
@@ -272,6 +273,20 @@ impl CreateMeterParams {
     pub fn customer_key(mut self, value: impl Into<String>) -> Self {
         self.customer_key = Some(value.into());
         self
+    }
+
+    /// Adds an issue for every pattern a field breaks. `path` leads to this object: `""` or `"address."`.
+    pub(crate) fn check_patterns(&self, path: &str, issues: &mut Vec<String>) {
+        {
+            let value = &self.event_name;
+            check_pattern!(
+                issues,
+                format!("{path}event_name"),
+                value,
+                "^[a-z0-9][a-z0-9_.\\-]*$",
+                "^[a-z0-9][a-z0-9_.-]*$"
+            );
+        }
     }
 }
 

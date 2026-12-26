@@ -5,8 +5,8 @@ Thanks for helping improve the HSRCPay Rust SDK. Please read the [Code of Conduc
 ## Ground rules
 
 - **Tests required.** Bug fixes need a regression test, features need tests.
-- **The API is the contract.** Request and response types mirror the HSRCPay API. The SDK does not copy the API's
-  value rules (minimums, patterns): the API validates and answers clearly.
+- **The API is the contract.** Request and response types mirror the HSRCPay API. The SDK checks the text patterns of
+  the API document before sending; the other value rules (minimums, lengths) are left to the API.
 - **Never break reading.** Response structs ignore unknown fields, and string enums are declared with `string_enum!`
   so that a new API value lands in `Unknown` instead of failing.
 - **No `unsafe`.** The crate forbids it.
