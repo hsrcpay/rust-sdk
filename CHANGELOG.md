@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.0.0](https://github.com/hsrcpay/rust-sdk/compare/v1.1.0...v2.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* the parameters follow the API, see "Upgrading from 1.x" in the README.
+    - UpdateCustomerParams has no address, city, state and zip any more. Use the customer addresses calls.
+    - UpdateCustomerParams name, phone and country take an Option. None clears the field.
+    - Amounts of checkout sessions, customer credits, pending invoice items and invoice lines are integers.
+    - Payment link amounts are text of digits. On update, customer_input_min and customer_input_max take an Option.
+    - Invoice line periods and billing_cycle_anchor are ISO 8601 text.
+    - include_stats and include_archived are bool. guest and has_active_subscription are BooleanText.
+    - RetrievePaymentProviderParamsSandboxMode is now BooleanText.
+    - Updating an account returns AccountUpdateResult. The card preferences of a confirmation have their own type.
+    - A query flag set to false is sent. It was left out before.
+    - A value that breaks a text pattern of the API is refused with Error::Validation before anything is sent.
+
+### Features
+
+* account requirements, card lookup, typed amounts and patterns checked before sending ([#16](https://github.com/hsrcpay/rust-sdk/issues/16)) ([cd7a787](https://github.com/hsrcpay/rust-sdk/commit/cd7a787b0fb15a29b582bde248debaee84f554dc))
+* regenerate from the HSRCPay API 2026-12-19 ([#14](https://github.com/hsrcpay/rust-sdk/issues/14)) ([18f45fe](https://github.com/hsrcpay/rust-sdk/commit/18f45fe6fec9b6be885e7e2b322344a3ef1569c8))
+
 ## [1.1.0](https://github.com/hsrcpay/rust-sdk/compare/v1.0.0...v1.1.0) (2026-12-22)
 
 
