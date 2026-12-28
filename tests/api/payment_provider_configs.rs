@@ -76,7 +76,7 @@ fn config() -> Value {
 async fn list_sends_the_filters() {
     let server = MockServer::start().await;
     let mut with_stats = config();
-    with_stats["stats"] = json!({ "success_rate": 0.98, "p50_latency_ms": 420, "timeouts_1h": 0 });
+    with_stats["stats"] = json!({ "success_rate": 0.98, "p50_latency_ms": 420, "finished_24h": 50, "timeouts_1h": 0 });
     Mock::given(method("GET"))
         .and(path("/v1/payment-provider-configs"))
         .respond_with(page(vec![with_stats]))
