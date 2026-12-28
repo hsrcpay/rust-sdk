@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/hsrcpay/rust-sdk/compare/v2.0.0...v3.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* the actor type of a connector is CONNECTOR ([#18](https://github.com/hsrcpay/rust-sdk/issues/18))
+
+### Features
+
+* the actor type of a connector is CONNECTOR ([#18](https://github.com/hsrcpay/rust-sdk/issues/18)) ([5878d67](https://github.com/hsrcpay/rust-sdk/commit/5878d6752317871019b2000e936e1d5bfb03db31))
+
 ## [2.0.0](https://github.com/hsrcpay/rust-sdk/compare/v1.1.0...v2.0.0) (2026-12-26)
 
 
