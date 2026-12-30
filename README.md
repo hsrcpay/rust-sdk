@@ -178,6 +178,15 @@ exponential backoff (2 retries by default) when repeating it cannot have a secon
 `PATCH` calls are sent once. When the API asks to wait longer than 8 seconds (`Retry-After`), the call returns the
 error at once, with the wait in `ApiError::retry_after`.
 
+A `409` with `idempotency_key_in_use` means that an earlier attempt is still running, so the SDK repeats the call with the
+same key. If it is still running after the last retry, the call returns `Error::OutcomeUnknown`. For that error, a timeout
+and a connection failure, `error.idempotency_key()` gives the key. The API may have applied such a call. Repeat it with
+that key; a new key can charge twice.
+
+Without a timeout of your own an attempt gets 30 seconds, and `payments().confirm`, `capture` and `refund` get 130.
+`Error::Timeout` holds a `Timeout`, which reads as a `Duration`. Code from 3.0 that names its type as `Duration`, or builds
+the variant, has to change.
+
 ## Webhooks
 
 Verify a delivery on the exact bytes you received, before any JSON parsing:
