@@ -128,12 +128,13 @@ resources:
       create: createPayment
       retrieve: getPayment
       list: listPayments
-      confirm: confirmPayment
+      # These wait for the payment provider, for up to 120 s in the API: give up after the API does.
+      confirm: { operation: confirmPayment, timeout_ms: 130000 }
       prepare: preparePayment
       continue: continuePayment
-      capture: capturePayment
+      capture: { operation: capturePayment, timeout_ms: 130000 }
       cancel: cancelPayment
-      refund: refundPayment
+      refund: { operation: refundPayment, timeout_ms: 130000 }
       accept: acceptPaymentReview
       apply_wallet: applyPaymentWallet
       remove_wallet: removePaymentWallet
@@ -152,7 +153,7 @@ resources:
         methods:
           retrieve: getPayment
           prepare: preparePayment
-          confirm: confirmPayment
+          confirm: { operation: confirmPayment, timeout_ms: 130000 }
           continue: continuePayment
           methods: listPaymentAvailableMethods
           timeline: getPaymentTimeline

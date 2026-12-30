@@ -27,11 +27,17 @@ fn dispute() -> Value {
         "evidence": { "product_description": "Annual plan" },
         "evidence_due_by": "2026-06-20T09:09:18.120Z",
         "provider_reference": null,
+        "payment_provider_config_id": "ppc_test_1",
+        "provider_identifier": "stripe",
         "metadata": { "case": "c-1" },
         "submitted_at": null,
         "closed_at": null,
+        "funds_withdrawn_at": null,
+        "funds_reinstated_at": null,
         "created_at": "2026-06-13T09:09:18.120Z",
         "updated_at": "2026-06-13T09:10:40.232Z",
+        "response_channel": "platform",
+        "answer_unconfirmed": false,
     })
 }
 
