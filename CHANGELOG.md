@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.1.0](https://github.com/hsrcpay/rust-sdk/compare/v3.0.0...v3.1.0) (2026-12-30)
+
+
+### Features
+
+* unknown outcomes, longer payment timeouts and the current API ([#23](https://github.com/hsrcpay/rust-sdk/issues/23)) ([40392d7](https://github.com/hsrcpay/rust-sdk/commit/40392d7f66e455a8ac5eed07786d373704d4cdb2))
+
+
+### Documentation
+
+* code that names the type of Error::Timeout as Duration has to use Timeout, which reads as a Duration ([40392d7](https://github.com/hsrcpay/rust-sdk/commit/40392d7f66e455a8ac5eed07786d373704d4cdb2))
+
 ## [3.0.0](https://github.com/hsrcpay/rust-sdk/compare/v2.0.0...v3.0.0) (2026-12-28)
 
 
